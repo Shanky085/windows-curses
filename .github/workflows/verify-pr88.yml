@@ -166,3 +166,127 @@ jobs:
           '@ | Set-Content -Path $probe -Encoding utf8
           python $probe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Triage resize API and Unicode drawing (3.15 candidate)
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $probe = Join-Path $env:RUNNER_TEMP 'curses_backlog_probe.py'
+          @'
+          """Compare existing resize and Unicode-line issues using a real terminal."""
+          import asyncio
+          import importlib.metadata
+          import json
+          import sys
+          import tempfile
+          from pathlib import Path
+          from tui_test import TuiTest
+          
+          CHILD = r'''
+          import curses, json, sys
+          from pathlib import Path
+          result = {}
+          def check_resize(screen):
+              entry = {"before": screen.getmaxyx(), "module_before": [curses.LINES, curses.COLS]}
+              if not hasattr(curses, "resizeterm"):
+                  entry["status"] = "missing"
+              else:
+                  try:
+                      curses.resizeterm(*screen.getmaxyx())
+                      entry["status"] = "ok"
+                  except Exception as e:
+                      entry["status"] = type(e).__name__ + ": " + str(e)
+              entry["after"] = screen.getmaxyx()
+              entry["module_after"] = [curses.LINES, curses.COLS]
+              return entry
+          def main(screen):
+              screen.keypad(True)
+              screen.timeout(12000)
+              result["initial_resize_api"] = check_resize(screen)
+              screen.erase()
+              screen.addstr(1,1,"READY_RESIZE")
+              screen.refresh()
+              for _ in range(12):
+                  value = screen.get_wch()
+                  if value == curses.KEY_RESIZE and screen.getmaxyx() == (35,100):
+                      break
+              else:
+                  raise AssertionError("No terminal resize event")
+              result["resized_api"] = check_resize(screen)
+              screen.erase()
+              screen.addstr(1,1,"ASCII_H:")
+              screen.hline(1,12,"x",5)
+              screen.addstr(2,1,"UNICODE_H_STR:")
+              screen.addstr(3,1,"UNICODE_H_INT:")
+              screen.addstr(5,1,"VSTR VINT")
+              for name, fn, y, x, value in (
+                  ("unicode_h_str", screen.hline, 2, 20, chr(0x2593)),
+                  ("unicode_h_int", screen.hline, 3, 20, 0x2593),
+                  ("unicode_v_str", screen.vline, 6, 2, chr(0x2593)),
+                  ("unicode_v_int", screen.vline, 6, 7, 0x2593),
+              ):
+                  try:
+                      fn(y, x, value, 5)
+                      result[name] = "ok"
+                  except Exception as e:
+                      result[name] = type(e).__name__ + ": " + str(e)
+              for col in range(20,25):
+                  screen.addch(4,col,chr(0x2593))
+              screen.addstr(4,1,"ADDCH:")
+              screen.addstr(12,1,"READY_CAPTURE")
+              screen.refresh()
+              for _ in range(12):
+                  if screen.get_wch() == "q":
+                      break
+              else:
+                  raise AssertionError("Quit key not received")
+          curses.wrapper(main)
+          Path(sys.argv[1]).write_text(json.dumps(result), encoding="utf-8")
+          '''
+          async def main():
+              with tempfile.TemporaryDirectory(prefix="curses-triage-") as temp:
+                  result = Path(temp) / "result.json"
+                  async with TuiTest.ephemeral("windows-curses-triage") as terminal:
+                      await terminal.run(sys.executable, "-I", "-c", CHILD, str(result), cols=80, rows=24, wait_ready=False)
+                      await terminal.get_by_text("READY_RESIZE").expect()
+                      await terminal.resize(100, 35)
+                      await terminal.get_by_text("READY_CAPTURE").expect(timeout=15000)
+                      await terminal.get_by_text("xxxxx").expect()
+                      lines = (await terminal.text()).splitlines()
+                      assert any("ADDCH:" in row and chr(0x2593)*5 in row for row in lines), lines
+                      captured = [row.rstrip() for row in lines if row.strip()]
+                      await terminal.type("q")
+                      await terminal.wait_exit(timeout=15000)
+                      state = await terminal.state()
+                      assert state.exited == 0 and state.exit_signal is None, (state.exited, state.exit_signal)
+                  results = json.loads(result.read_text(encoding="utf-8"))
+                  results["python"] = sys.version.split()[0]
+                  try:
+                      results["windows_curses"] = importlib.metadata.version("windows-curses")
+                  except importlib.metadata.PackageNotFoundError:
+                      results["windows_curses"] = None
+                  results["screen"] = captured
+                  print("BACKLOG_PROBE_RESULT", json.dumps(results, ensure_ascii=True, sort_keys=True))
+          if __name__ == "__main__":
+              asyncio.run(main())
+          '@ | Set-Content -Path $probe -Encoding utf8
+          python $probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Set up released-wheel baseline Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.14.3'
+          architecture: x64
+      - name: Install official 2.4.2 baseline and pinned test harness
+        shell: pwsh
+        run: |
+          'windows-curses==2.4.2 --hash=sha256:6c22cb0310500dfbfe54c76354e37070e300d5473596d48ac4f9c65b2d578b6f' | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\baseline-requirements.txt"
+          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r "$env:RUNNER_TEMP\baseline-requirements.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r "$env:RUNNER_TEMP\tui-test-requirements.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare released 2.4.2 baseline
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          python "$env:RUNNER_TEMP\curses_backlog_probe.py"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
