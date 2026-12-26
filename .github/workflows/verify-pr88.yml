@@ -200,7 +200,8 @@ jobs:
                       for label, value in (("ascii_str", "x"), ("ascii_bytes", b"x"),
                                            ("ascii_int", ord("x")), ("byte_b2", b"\xb2"),
                                            ("block_int", 0x2593), ("block_str", chr(0x2593)),
-                                           ("omega_str", chr(0x03a9)), ("accent_str", chr(0xe9)),
+                                           ("omega_int", 0x03a9), ("omega_str", chr(0x03a9)),
+                                           ("accent_int", 0xe9), ("accent_str", chr(0xe9)),
                                            ("nul_int", 0), ("nul_str", "\x00")):
                           key = f"{enc}/{direction}/{label}"
                           screen.erase()
@@ -250,19 +251,26 @@ jobs:
                           else:
                               result["invalid"][f"{enc}/{direction}/{label}"] = "accepted"
               result["original_encoding"] = encoding_original
-              # Real display, not just cell reads: explicit Windows pseudoconsole output.
-              screen.encoding = encoding_original
+              # inch() is a legacy locale-byte interface in this Python 3.15 source.
+              # Compare each string to its integer counterpart for readback, and use the
+              # actual terminal's glyphs as the independent wide-character oracle.
               screen.erase()
-              screen.addstr(1, 1, "LINE:")
-              for label, y, x, fn in (("horizontal", 1, 10, screen.hline), ("vertical", 4, 10, screen.vline)):
-                  try:
-                      fn(y, x, chr(0x2593), 5)
-                  except Exception as exc:
-                      result["display"][label] = type(exc).__name__
-              screen.addstr(2, 1, "CONTROL:")
-              for i in range(5):
-                  screen.addch(2, 10+i, chr(0x2593))
-              screen.addstr(12, 1, "READY_CAPTURE")
+              for e, enc in enumerate((encoding_original, "utf-8", "ascii")):
+                  screen.encoding = enc
+                  base = 1 + e * 7
+                  screen.addstr(base, 1, f"H{e}:")
+                  screen.addstr(base+2, 1, f"V{e}:")
+                  for c, codepoint in enumerate((0x2593, 0x03a9, 0xe9)):
+                      x = 8 + c * 10
+                      value = chr(codepoint)
+                      for direction, fn, y in (("hline", screen.hline, base),
+                                                ("vline", screen.vline, base+2)):
+                          try:
+                              fn(y, x, value, 3, curses.A_REVERSE)
+                          except Exception as exc:
+                              result["display"][f"{e}/{direction}/{c}"] = type(exc).__name__
+              screen.encoding = encoding_original
+              screen.addstr(22, 1, "READY_CAPTURE")
               screen.refresh()
               out.write_text(json.dumps(result), encoding="utf-8")
               for _ in range(12):
@@ -287,7 +295,7 @@ jobs:
                       state = await terminal.state()
                       assert state.exited == 0 and state.exit_signal is None, (state.exited, state.exit_signal)
                   data = json.loads(out.read_text(encoding="utf-8"))
-                  data["screen"] = [x.rstrip() for x in screen if x.strip()]
+                  data["screen"] = [x.rstrip() for x in screen]
                   data["mode"] = mode
                   data["python"] = sys.version.split()[0]
                   print("UNICODE_LINES_RESULT", json.dumps(data, sort_keys=True), flush=True)
@@ -304,7 +312,8 @@ jobs:
                   case = parts[2]
                   if case in targets:
                       tested += 1
-                      expected = {"chars": [targets[case]] * 3, "reverse": [True] * 3}
+                      expected = data["cases"][key.replace(case, case.replace("_str", "_int"))]
+                      assert expected.get("reverse") == [True] * 3, (key, expected)
                       if observed != expected:
                           bad.append((key, observed, expected))
                   else:
@@ -319,9 +328,14 @@ jobs:
                   assert data["cases"].keys() == baseline["cases"].keys()
                   assert data["invalid"] == baseline["invalid"], (data["invalid"], baseline["invalid"])
                   assert not bad, bad
-                  assert any("LINE:" in line and chr(0x2593)*5 in line for line in data["screen"]), data["screen"]
-                  assert any("CONTROL:" in line and chr(0x2593)*5 in line for line in data["screen"]), data["screen"]
-                  assert sum(line.strip() == chr(0x2593) for line in data["screen"]) >= 5, data["screen"]
+                  assert not data["display"], data["display"]
+                  for e in range(3):
+                      base = 1 + e * 7
+                      for c, codepoint in enumerate((0x2593, 0x03a9, 0xe9)):
+                          x = 8 + c * 10
+                          glyph = chr(codepoint)
+                          assert data["screen"][base][x:x+3] == glyph*3, data["screen"]
+                          assert all(data["screen"][base+2+i][x:x+1] == glyph for i in range(3)), data["screen"]
           
           if __name__ == "__main__":
               mode = sys.argv[1]
