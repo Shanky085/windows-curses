@@ -294,6 +294,28 @@ overflow:
     return 0;
 }
 
+/* PDCurses stores a BMP character directly in the character bits of
+   chtype. Do not encode single Unicode line-drawing characters to a
+   legacy byte, which changes the character in a wide PDCurses window.
+   Keep the existing narrow conversion for bytes, integers, ASCII and
+   unsupported characters. */
+static int
+PyCurses_ConvertLineToChtype(PyCursesWindowObject *win, PyObject *obj,
+                            chtype *ch)
+{
+#ifdef PDC_WIDE
+    if (PyUnicode_Check(obj) && PyUnicode_GET_LENGTH(obj) == 1) {
+        Py_UCS4 value = PyUnicode_READ_CHAR(obj, 0);
+        if (value > 128 && value <= 0xffff &&
+            !(value >= 0xd800 && value <= 0xdfff)) {
+            *ch = (chtype)value;
+            return 1;
+        }
+    }
+#endif
+    return PyCurses_ConvertToChtype(win, obj, ch);
+}
+
 /* Convert an object to a byte (chtype) or a character (cchar_t):
 
     - int
@@ -1655,7 +1677,7 @@ _curses_window_hline_impl(PyCursesWindowObject *self, int group_left_1,
 {
     chtype ch_;
 
-    if (!PyCurses_ConvertToChtype(self, ch, &ch_))
+    if (!PyCurses_ConvertLineToChtype(self, ch, &ch_))
         return NULL;
     if (group_left_1) {
         if (wmove(self->win, y, x) == ERR) {
@@ -2450,7 +2472,7 @@ _curses_window_vline_impl(PyCursesWindowObject *self, int group_left_1,
 {
     chtype ch_;
 
-    if (!PyCurses_ConvertToChtype(self, ch, &ch_))
+    if (!PyCurses_ConvertLineToChtype(self, ch, &ch_))
         return NULL;
     if (group_left_1) {
         if (wmove(self->win, y, x) == ERR)
