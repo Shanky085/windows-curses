@@ -64,3 +64,105 @@ jobs:
           path: source/dist/*.whl
           if-no-files-found: error
           retention-days: 3
+      - name: Install pinned terminal test harness
+        shell: pwsh
+        run: |
+          'tui-test==0.1.2 --hash=sha256:f1c25fbcb6730d9605f846e2c5157f5824f425fbd61846d3c266988e57207db9' | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\tui-test-requirements.txt"
+          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r "$env:RUNNER_TEMP\tui-test-requirements.txt"
+      - name: Real terminal keyboard Unicode and resize checks
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $probe = Join-Path $env:RUNNER_TEMP 'curses_terminal_smoke.py'
+          @'
+          """AI-assisted independent terminal smoke checks for windows-curses PR #88.
+          This tests a real pseudoconsole, not a mock or a release workflow.
+          """
+          import asyncio
+          import json
+          from pathlib import Path
+          import sys
+          import tempfile
+          
+          from tui_test import TuiTest
+          
+          CHILD = r'''
+          import curses
+          import json
+          from pathlib import Path
+          import sys
+          
+          out = Path(sys.argv[1])
+          results = {}
+          def exercise(screen):
+              screen.keypad(True)
+              screen.timeout(12000)
+              def display(message):
+                  screen.erase()
+                  screen.addstr(1, 1, message)
+                  screen.refresh()
+              def receive_nonresize():
+                  for _ in range(8):
+                      value = screen.get_wch()
+                      if value != curses.KEY_RESIZE:
+                          return value
+                  raise AssertionError("Too many initial resize events")
+              display("READY " + "caf" + chr(233) + " " + chr(937))
+              for marker, expected in (("ASCII", "a"), ("LEFT", curses.KEY_LEFT),
+                                       ("RIGHT", curses.KEY_RIGHT), ("UNICODE", chr(233))):
+                  value = receive_nonresize()
+                  results[marker] = value if isinstance(value, str) else curses.keyname(value).decode("ascii")
+                  assert value == expected, (marker, repr(value), repr(expected))
+                  display("ACK_" + marker)
+              old = screen.getmaxyx()
+              results["before_resize"] = old
+              display("READY_RESIZE")
+              for _ in range(8):
+                  value = screen.get_wch()
+                  if value == curses.KEY_RESIZE:
+                      now = screen.getmaxyx()
+                      if now != old:
+                          break
+              else:
+                  raise AssertionError("No effective resize event")
+              results["after_resize"] = now
+              assert now == (35, 100), now
+              display("ALL_CHECKS_PASSED")
+              assert screen.get_wch() == "q"
+          curses.wrapper(exercise)
+          out.write_text(json.dumps(results), encoding="utf-8")
+          '''
+          
+          async def run():
+              with tempfile.TemporaryDirectory(prefix="curses-smoke-") as temp:
+                  result = Path(temp) / "results.json"
+                  async with TuiTest.ephemeral("windows-curses") as terminal:
+                      await terminal.run(sys.executable, "-I", "-c", CHILD, str(result),
+                                         cols=80, rows=24, wait_ready=False)
+                      await terminal.get_by_text("READY caf" + chr(233) + " " + chr(937)).expect()
+                      await terminal.type("a")
+                      await terminal.get_by_text("ACK_ASCII").expect()
+                      await terminal.press("Left")
+                      await terminal.get_by_text("ACK_LEFT").expect()
+                      await terminal.press("Right")
+                      await terminal.get_by_text("ACK_RIGHT").expect()
+                      await terminal.type(chr(233))
+                      await terminal.get_by_text("READY_RESIZE").expect()
+                      await terminal.resize(100, 35)
+                      await terminal.get_by_text("ALL_CHECKS_PASSED").expect(timeout=15000)
+                      await terminal.type("q")
+                      await terminal.wait_exit(timeout=15000)
+                      state = await terminal.state()
+                      assert state.exited == 0 and state.exit_signal is None, (state.exited, state.exit_signal)
+                  assert result.is_file(), "The real child did not report results"
+                  evidence = json.loads(result.read_text(encoding="utf-8"))
+                  assert evidence == {"ASCII": "a", "LEFT": "KEY_LEFT", "RIGHT": "KEY_RIGHT",
+                                      "UNICODE": chr(233), "before_resize": [24, 80],
+                                      "after_resize": [35, 100]}, evidence
+                  print("TERMINAL_SMOKE_PASS", json.dumps(evidence, sort_keys=True))
+          
+          if __name__ == "__main__":
+              asyncio.run(run())
+          '@ | Set-Content -Path $probe -Encoding utf8
+          python $probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
