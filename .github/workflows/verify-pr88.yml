@@ -271,7 +271,7 @@ jobs:
           '@ | Set-Content -Path $probe -Encoding utf8
           python $probe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: VisiData resize regression probe (3.15 candidate)
+      - name: VisiData separated diagnostics (3.15 candidate)
         id: visidata_candidate
         continue-on-error: true
         timeout-minutes: 4
@@ -289,9 +289,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $probe = Join-Path $env:RUNNER_TEMP 'visidata_resize_probe.py'
           @'
-          """AI-assisted issue #74 reproducer: real VisiData, synthetic CSV, real terminal.
-          No user files or plugins are loaded. Test resize plus navigation and clean exit.
-          """
+          """AI-assisted issue #74 diagnostic: separate navigation from resize in the real app."""
           import asyncio
           import csv
           import importlib.metadata
@@ -301,10 +299,42 @@ jobs:
           import tempfile
           from tui_test import TuiTest
           
-          async def exercise():
+          CHILD = r'''
+          import faulthandler
+          import runpy
+          import sys
+          import traceback
+          
+          log_path, *args = sys.argv[1:]
+          with open(log_path, "w", encoding="utf-8", buffering=1) as log:
+              faulthandler.enable(file=log)
+              sys.argv[:] = ["visidata", *args]
+              try:
+                  runpy.run_module("visidata", run_name="__main__", alter_sys=True)
+              except SystemExit as exc:
+                  print("APP_SYSTEM_EXIT", repr(exc.code), file=log)
+                  raise
+              except BaseException:
+                  traceback.print_exc(file=log)
+                  raise
+              else:
+                  print("APP_RETURNED", file=log)
+          '''
+          
+          TRANSITIONS = ((120, 24), (50, 24), (100, 35), (70, 16), (80, 24))
+          
+          async def exercise_case(mode):
+              result = {"mode": mode, "python": sys.version.split()[0],
+                        "visidata": importlib.metadata.version("visidata"),
+                        "resize_transitions": [], "navigations": 0, "stage": "setup"}
+              try:
+                  result["windows_curses"] = importlib.metadata.version("windows-curses")
+              except importlib.metadata.PackageNotFoundError:
+                  result["windows_curses"] = None
               with tempfile.TemporaryDirectory(prefix="wc-visidata-") as directory:
                   temp = Path(directory)
                   data = temp / "resize-fixture.csv"
+                  log = temp / "app-diagnostics.txt"
                   with data.open("w", newline="", encoding="utf-8") as file:
                       writer = csv.writer(file)
                       writer.writerow(["case_id", "category", "description", "quantity",
@@ -313,49 +343,80 @@ jobs:
                           writer.writerow([f"ROW{index:03}", "synthetic", f"description-{index}",
                                            index, "10", "ready", f"END{index:03}"])
                   before = data.read_bytes()
-                  result = {"python": sys.version.split()[0], "visidata": importlib.metadata.version("visidata"),
-                            "resize_transitions": []}
                   try:
-                      result["windows_curses"] = importlib.metadata.version("windows-curses")
-                  except importlib.metadata.PackageNotFoundError:
-                      result["windows_curses"] = None
-                  try:
-                      async with TuiTest.ephemeral("visidata-resize") as terminal:
+                      async with TuiTest.ephemeral("visidata-" + mode) as terminal:
                           env = {key: str(temp) for key in
                                  ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
                                   "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")}
-                          await terminal.run(sys.executable, "-I", "-m", "visidata", "-N",
-                                             "--visidata-dir=" + str(temp / "vd"),
-                                             "--motd-url=", "--debug", str(data),
-                                             cols=80, rows=24, cwd=str(temp), env=env, wait_ready=False)
-                          await terminal.get_by_text("ROW000").expect(timeout=15000)
-                          for cols, rows in ((120, 24), (50, 24), (100, 35), (70, 16), (80, 24)):
-                              await terminal.resize(cols, rows)
-                              # An observed new row after keyboard navigation proves the app
-                              # continued handling input/redrawing, not merely cached output.
-                              await terminal.press("End")
-                              await terminal.get_by_text("ROW059").expect(timeout=10000)
-                              await terminal.press("Home")
-                              await terminal.get_by_text("ROW000").expect(timeout=10000)
+                          try:
+                              result["stage"] = "initial row"
+                              await terminal.run(sys.executable, "-I", "-c", CHILD, str(log),
+                                                 "-N", "--visidata-dir=" + str(temp / "vd"),
+                                                 "--motd-url=", "--debug", str(data),
+                                                 cols=80, rows=24, cwd=str(temp), env=env, wait_ready=False)
+                              await terminal.get_by_text("ROW000").expect(timeout=15000)
+                              initial = await terminal.state()
+                              assert (initial.cols, initial.rows) == (80, 24)
+                              result["initial_row_visible"] = True
+                              # Navigation-only is a separate control; resize-only checks
+                              # every screen size and a clean key-driven exit without End/Home.
+                              steps = ((80, 24),) if mode == "navigation" else TRANSITIONS
+                              for cols, rows in steps:
+                                  if mode != "navigation":
+                                      result["stage"] = f"resize {cols}x{rows}"
+                                      await terminal.resize(cols, rows)
+                                      # Let the terminal deliver the actual resize notification.
+                                      await asyncio.sleep(0.35)
+                                      state = await terminal.state()
+                                      assert state.exited is None, (state.exited, state.exit_signal)
+                                      assert (state.cols, state.rows) == (cols, rows)
+                                      await terminal.get_by_text("ROW000").expect(timeout=10000)
+                                      result["resize_transitions"].append([cols, rows])
+                                  if mode != "resize_only":
+                                      result["stage"] = f"End at {cols}x{rows}"
+                                      await terminal.press("End")
+                                      await terminal.get_by_text("ROW059").expect(timeout=10000)
+                                      result["stage"] = f"Home at {cols}x{rows}"
+                                      await terminal.press("Home")
+                                      await terminal.get_by_text("ROW000").expect(timeout=10000)
+                                      state = await terminal.state()
+                                      assert "ROW000" in state.text and "ROW059" not in state.text
+                                      result["navigations"] += 1
+                              result["stage"] = "quit"
+                              await terminal.type("q")
+                              await terminal.wait_exit(timeout=10000)
                               state = await terminal.state()
-                              assert (state.cols, state.rows) == (cols, rows), (state.cols, state.rows)
-                              assert "ROW000" in state.text and "ROW059" not in state.text, state.text
-                              result["resize_transitions"].append([state.cols, state.rows])
-                          await terminal.type("q")
-                          await terminal.wait_exit(timeout=10000)
-                          state = await terminal.state()
-                          result["exit_code"] = state.exited
-                          result["exit_signal"] = state.exit_signal
-                          assert state.exited == 0 and state.exit_signal is None, result
+                              result["exit_code"] = state.exited
+                              result["exit_signal"] = state.exit_signal
+                              assert state.exited == 0 and state.exit_signal is None
+                          except Exception:
+                              # Capture before the session context closes. Never mistake
+                              # a harness timeout for an application crash.
+                              try:
+                                  state = await terminal.state()
+                                  result["exit_code"] = state.exited
+                                  result["exit_signal"] = state.exit_signal
+                                  result["last_screen"] = state.text[-3500:]
+                                  result["terminal_size"] = [state.cols, state.rows]
+                              except Exception as capture_error:
+                                  result["capture_error"] = repr(capture_error)
+                              raise
                       assert before == data.read_bytes(), "The synthetic CSV was modified"
                   except Exception as exc:
                       result["failure"] = repr(exc)
-                      print("VISIDATA_RESIZE_INCOMPLETE", json.dumps(result, sort_keys=True), flush=True)
-                      raise
-                  print("VISIDATA_RESIZE_PASS", json.dumps(result, sort_keys=True), flush=True)
+                  finally:
+                      result["app_diagnostics"] = log.read_text(encoding="utf-8", errors="replace")[-6000:] if log.exists() else None
+              result["passed"] = "failure" not in result
+              print("VISIDATA_DIAGNOSTIC_RESULT", json.dumps(result, sort_keys=True), flush=True)
+              return result["passed"]
+          
+          async def main():
+              results = [await exercise_case(mode) for mode in ("navigation", "resize_only", "resize_navigation")]
+              if not all(results):
+                  raise SystemExit(1)
           
           if __name__ == "__main__":
-              asyncio.run(exercise())
+              asyncio.run(main())
           '@ | Set-Content -Path $probe -Encoding utf8
           python $probe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -378,7 +439,7 @@ jobs:
         run: |
           python "$env:RUNNER_TEMP\curses_backlog_probe.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: VisiData resize regression probe (released 2.4.2)
+      - name: VisiData separated diagnostics (released 2.4.2)
         id: visidata_release
         continue-on-error: true
         timeout-minutes: 4
@@ -390,7 +451,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python "$env:RUNNER_TEMP\visidata_resize_probe.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Require both VisiData probes to pass
+      - name: Require both VisiData diagnostic suites to pass
         shell: pwsh
         run: |
           if ('${{ steps.visidata_candidate.outcome }}' -ne 'success' -or '${{ steps.visidata_release.outcome }}' -ne 'success') {
