@@ -1,4 +1,4 @@
-name: Verify issue 22 on supported Python 3.12 and 3.13
+name: Verify issue 22 on supported Python 3.10 and 3.11
 on:
   push:
     branches: [verify-pr88]
@@ -13,12 +13,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - python: '3.12.10'
-            src: py312
-            tag: cp312
-          - python: '3.13.11'
-            src: py313
-            tag: cp313
+          - python: '3.10.11'
+            src: py310
+            tag: cp310
+          - python: '3.11.9'
+            src: py311
+            tag: cp311
     steps:
       - name: Get the exact upstream main source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -354,8 +354,8 @@ jobs:
         run: |
           $patch = Join-Path $env:RUNNER_TEMP 'unicode-lines.patch'
           $content = @'
-          --- a/py312/_cursesmodule.c
-          +++ b/py312/_cursesmodule.c
+          --- a/py310/_cursesmodule.c
+          +++ b/py310/_cursesmodule.c
           @@ -294,6 +294,28 @@
                return 0;
            }
@@ -404,8 +404,8 @@ jobs:
                if (group_left_1) {
                    if (wmove(self->win, y, x) == ERR)
           '@
-          if ('${{ matrix.src }}' -eq 'py313') {
-            $content = $content.Replace('py312/', 'py313/').Replace('@@ -1655,7 +1677,7 @@', '@@ -1657,7 +1679,7 @@').Replace('@@ -2450,7 +2472,7 @@', '@@ -2451,7 +2473,7 @@')
+          if ('${{ matrix.src }}' -eq 'py311') {
+            $content = $content.Replace('py310/', 'py311/')
           }
           [IO.File]::WriteAllText($patch, ($content.Replace("`r`n", "`n") + "`n"), [Text.UTF8Encoding]::new($false))
           git apply --check $patch
