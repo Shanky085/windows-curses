@@ -271,6 +271,94 @@ jobs:
           '@ | Set-Content -Path $probe -Encoding utf8
           python $probe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: VisiData resize regression probe (3.15 candidate)
+        id: visidata_candidate
+        continue-on-error: true
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          @'
+          visidata==3.5.1 --hash=sha256:bafc1bece51c2f32c85b931b297904d31cec061686a75f1e03fee94404b46c3e
+          python-dateutil==2.9.0.post0 --hash=sha256:a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427
+          six==1.17.0 --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274
+          standard-mailcap==3.13.0 --hash=sha256:4f509e11cb5a4700e91118630447643398b183ff3bb734011c8c030b3d671f0a
+          '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\visidata-requirements.txt"
+          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r "$env:RUNNER_TEMP\visidata-requirements.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $probe = Join-Path $env:RUNNER_TEMP 'visidata_resize_probe.py'
+          @'
+          """AI-assisted issue #74 reproducer: real VisiData, synthetic CSV, real terminal.
+          No user files or plugins are loaded. Test resize plus navigation and clean exit.
+          """
+          import asyncio
+          import csv
+          import importlib.metadata
+          import json
+          from pathlib import Path
+          import sys
+          import tempfile
+          from tui_test import TuiTest
+          
+          async def exercise():
+              with tempfile.TemporaryDirectory(prefix="wc-visidata-") as directory:
+                  temp = Path(directory)
+                  data = temp / "resize-fixture.csv"
+                  with data.open("w", newline="", encoding="utf-8") as file:
+                      writer = csv.writer(file)
+                      writer.writerow(["case_id", "category", "description", "quantity",
+                                       "price", "status", "tail_field"])
+                      for index in range(60):
+                          writer.writerow([f"ROW{index:03}", "synthetic", f"description-{index}",
+                                           index, "10", "ready", f"END{index:03}"])
+                  before = data.read_bytes()
+                  result = {"python": sys.version.split()[0], "visidata": importlib.metadata.version("visidata"),
+                            "resize_transitions": []}
+                  try:
+                      result["windows_curses"] = importlib.metadata.version("windows-curses")
+                  except importlib.metadata.PackageNotFoundError:
+                      result["windows_curses"] = None
+                  try:
+                      async with TuiTest.ephemeral("visidata-resize") as terminal:
+                          env = {key: str(temp) for key in
+                                 ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+                                  "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")}
+                          await terminal.run(sys.executable, "-I", "-m", "visidata", "-N",
+                                             "--visidata-dir=" + str(temp / "vd"),
+                                             "--motd-url=", "--debug", str(data),
+                                             cols=80, rows=24, cwd=str(temp), env=env, wait_ready=False)
+                          await terminal.get_by_text("ROW000").expect(timeout=15000)
+                          for cols, rows in ((120, 24), (50, 24), (100, 35), (70, 16), (80, 24)):
+                              await terminal.resize(cols, rows)
+                              # An observed new row after keyboard navigation proves the app
+                              # continued handling input/redrawing, not merely cached output.
+                              await terminal.press("End")
+                              await terminal.get_by_text("ROW059").expect(timeout=10000)
+                              await terminal.press("Home")
+                              await terminal.get_by_text("ROW000").expect(timeout=10000)
+                              state = await terminal.state()
+                              assert (state.cols, state.rows) == (cols, rows), (state.cols, state.rows)
+                              assert "ROW000" in state.text and "ROW059" not in state.text, state.text
+                              result["resize_transitions"].append([state.cols, state.rows])
+                          await terminal.type("q")
+                          await terminal.wait_exit(timeout=10000)
+                          state = await terminal.state()
+                          result["exit_code"] = state.exited
+                          result["exit_signal"] = state.exit_signal
+                          assert state.exited == 0 and state.exit_signal is None, result
+                      assert before == data.read_bytes(), "The synthetic CSV was modified"
+                  except Exception as exc:
+                      result["failure"] = repr(exc)
+                      print("VISIDATA_RESIZE_INCOMPLETE", json.dumps(result, sort_keys=True), flush=True)
+                      raise
+                  print("VISIDATA_RESIZE_PASS", json.dumps(result, sort_keys=True), flush=True)
+          
+          if __name__ == "__main__":
+              asyncio.run(exercise())
+          '@ | Set-Content -Path $probe -Encoding utf8
+          python $probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Set up released-wheel baseline Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -290,3 +378,21 @@ jobs:
         run: |
           python "$env:RUNNER_TEMP\curses_backlog_probe.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: VisiData resize regression probe (released 2.4.2)
+        id: visidata_release
+        continue-on-error: true
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r "$env:RUNNER_TEMP\visidata-requirements.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python "$env:RUNNER_TEMP\visidata_resize_probe.py"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Require both VisiData probes to pass
+        shell: pwsh
+        run: |
+          if ('${{ steps.visidata_candidate.outcome }}' -ne 'success' -or '${{ steps.visidata_release.outcome }}' -ne 'success') {
+            throw 'One or both VisiData probes did not pass. Inspect the individual steps.'
+          }
