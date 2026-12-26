@@ -1,4 +1,4 @@
-name: Verify windows-curses PR 88 (Python 3.15.2 x64)
+name: Verify PR 88 and independent Unicode line experiment
 on:
   push:
     branches: [verify-pr88]
@@ -166,294 +166,254 @@ jobs:
           '@ | Set-Content -Path $probe -Encoding utf8
           python $probe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Triage resize API and Unicode drawing (3.15 candidate)
-        timeout-minutes: 3
+      - name: Reproduce issue 22 on the unchanged candidate
         shell: pwsh
+        timeout-minutes: 3
         run: |
-          $probe = Join-Path $env:RUNNER_TEMP 'curses_backlog_probe.py'
+          $probe = Join-Path $env:RUNNER_TEMP 'unicode_lines_probe.py'
           @'
-          """Compare existing resize and Unicode-line issues using a real terminal."""
+          """AI-assisted red/green experiment for windows-curses issue #22."""
           import asyncio
-          import importlib.metadata
           import json
+          from pathlib import Path
           import sys
           import tempfile
-          from pathlib import Path
           from tui_test import TuiTest
           
           CHILD = r'''
-          import curses, json, sys
+          import curses
+          import json
           from pathlib import Path
-          result = {}
-          def check_resize(screen):
-              entry = {"before": screen.getmaxyx(), "module_before": [curses.LINES, curses.COLS]}
-              if not hasattr(curses, "resizeterm"):
-                  entry["status"] = "missing"
-              else:
-                  try:
-                      curses.resizeterm(*screen.getmaxyx())
-                      entry["status"] = "ok"
-                  except Exception as e:
-                      entry["status"] = type(e).__name__ + ": " + str(e)
-              entry["after"] = screen.getmaxyx()
-              entry["module_after"] = [curses.LINES, curses.COLS]
-              return entry
-          def main(screen):
+          import sys
+          
+          result = {"cases": {}, "invalid": {}, "display": {}}
+          out = Path(sys.argv[1])
+          
+          def exercise(screen):
               screen.keypad(True)
               screen.timeout(12000)
-              result["initial_resize_api"] = check_resize(screen)
+              encoding_original = screen.encoding
+              for enc in (encoding_original, "utf-8", "ascii"):
+                  screen.encoding = enc
+                  for direction in ("hline", "vline"):
+                      fn = getattr(screen, direction)
+                      for label, value in (("ascii_str", "x"), ("ascii_bytes", b"x"),
+                                           ("ascii_int", ord("x")), ("byte_b2", b"\xb2"),
+                                           ("block_int", 0x2593), ("block_str", chr(0x2593)),
+                                           ("omega_str", chr(0x03a9)), ("accent_str", chr(0xe9)),
+                                           ("nul_int", 0), ("nul_str", "\x00")):
+                          key = f"{enc}/{direction}/{label}"
+                          screen.erase()
+                          # Test both coordinate-less and explicit-coordinate forms.
+                          for explicit in (False, True):
+                              try:
+                                  y, x = (2, 3) if explicit else (8, 12)
+                                  if explicit:
+                                      fn(y, x, value, 3, curses.A_REVERSE)
+                                  else:
+                                      screen.move(y, x)
+                                      fn(value, 3, curses.A_REVERSE)
+                                  vals = [screen.inch(y + (i if direction == "vline" else 0),
+                                                      x + (i if direction == "hline" else 0))
+                                          for i in range(3)]
+                                  result["cases"][key + "/" + str(explicit)] = {
+                                      "chars": [v & curses.A_CHARTEXT for v in vals],
+                                      "reverse": [bool(v & curses.A_REVERSE) for v in vals],
+                                  }
+                              except Exception as exc:
+                                  result["cases"][key + "/" + str(explicit)] = {"error": type(exc).__name__}
+                      # Existing attributed integer and ACS corner cases (compare exact behavior).
+                      for label, value in (("acs", getattr(curses, "ACS_HLINE" if direction == "hline" else "ACS_VLINE")),
+                                           ("attributed_int", ord("x") | curses.A_BOLD)):
+                          screen.erase()
+                          fn(3, 4, value, 3)
+                          result["cases"][f"{enc}/{direction}/{label}"] = [
+                              screen.inch(3 + (i if direction == "vline" else 0),
+                                          4 + (i if direction == "hline" else 0))
+                              for i in range(3)]
+                      for label, value in (("empty", ""), ("multi", "ab"), ("bytes_empty", b""),
+                                           ("bytes_multi", b"ab"), ("unsupported_type", 1.2),
+                                           ("huge_int", 2**100), ("non_bmp", chr(0x1f600)),
+                                           ("surrogate", chr(0xd800))):
+                          try:
+                              fn(1, 1, value, 3)
+                          except Exception as exc:
+                              result["invalid"][f"{enc}/{direction}/{label}"] = type(exc).__name__
+                          else:
+                              result["invalid"][f"{enc}/{direction}/{label}"] = "accepted"
+                      for label, args in (("bad_coordinates", (999, 999, "x", 3)),
+                                          ("negative_length", (1, 1, "x", -1))):
+                          try:
+                              fn(*args)
+                          except Exception as exc:
+                              result["invalid"][f"{enc}/{direction}/{label}"] = type(exc).__name__
+                          else:
+                              result["invalid"][f"{enc}/{direction}/{label}"] = "accepted"
+              result["original_encoding"] = encoding_original
+              # Real display, not just cell reads: explicit Windows pseudoconsole output.
+              screen.encoding = encoding_original
               screen.erase()
-              screen.addstr(1,1,"READY_RESIZE")
-              screen.refresh()
-              for _ in range(12):
-                  value = screen.get_wch()
-                  if value == curses.KEY_RESIZE and screen.getmaxyx() == (35,100):
-                      break
-              else:
-                  raise AssertionError("No terminal resize event")
-              result["resized_api"] = check_resize(screen)
-              screen.erase()
-              screen.addstr(1,1,"ASCII_H:")
-              screen.hline(1,12,"x",5)
-              screen.addstr(2,1,"UNICODE_H_STR:")
-              screen.addstr(3,1,"UNICODE_H_INT:")
-              screen.addstr(5,1,"VSTR VINT")
-              for name, fn, y, x, value in (
-                  ("unicode_h_str", screen.hline, 2, 20, chr(0x2593)),
-                  ("unicode_h_int", screen.hline, 3, 20, 0x2593),
-                  ("unicode_v_str", screen.vline, 6, 2, chr(0x2593)),
-                  ("unicode_v_int", screen.vline, 6, 7, 0x2593),
-              ):
+              screen.addstr(1, 1, "LINE:")
+              for label, y, x, fn in (("horizontal", 1, 10, screen.hline), ("vertical", 4, 10, screen.vline)):
                   try:
-                      fn(y, x, value, 5)
-                      result[name] = "ok"
-                  except Exception as e:
-                      result[name] = type(e).__name__ + ": " + str(e)
-              for col in range(20,25):
-                  screen.addch(4,col,chr(0x2593))
-              screen.addstr(4,1,"ADDCH:")
-              screen.addstr(12,1,"READY_CAPTURE")
+                      fn(y, x, chr(0x2593), 5)
+                  except Exception as exc:
+                      result["display"][label] = type(exc).__name__
+              screen.addstr(2, 1, "CONTROL:")
+              for i in range(5):
+                  screen.addch(2, 10+i, chr(0x2593))
+              screen.addstr(12, 1, "READY_CAPTURE")
               screen.refresh()
+              out.write_text(json.dumps(result), encoding="utf-8")
               for _ in range(12):
                   if screen.get_wch() == "q":
                       break
               else:
                   raise AssertionError("Quit key not received")
-          curses.wrapper(main)
-          Path(sys.argv[1]).write_text(json.dumps(result), encoding="utf-8")
+          
+          curses.wrapper(exercise)
           '''
-          async def main():
-              with tempfile.TemporaryDirectory(prefix="curses-triage-") as temp:
-                  result = Path(temp) / "result.json"
-                  async with TuiTest.ephemeral("windows-curses-triage") as terminal:
-                      await terminal.run(sys.executable, "-I", "-c", CHILD, str(result), cols=80, rows=24, wait_ready=False)
-                      await terminal.get_by_text("READY_RESIZE").expect()
-                      await terminal.resize(100, 35)
-                      await terminal.get_by_text("READY_CAPTURE").expect(timeout=15000)
-                      await terminal.get_by_text("xxxxx").expect()
-                      lines = (await terminal.text()).splitlines()
-                      assert any("ADDCH:" in row and chr(0x2593)*5 in row for row in lines), lines
-                      captured = [row.rstrip() for row in lines if row.strip()]
+          
+          async def run(mode, output_path):
+              with tempfile.TemporaryDirectory(prefix="wc-lines-") as directory:
+                  out = Path(directory) / "cells.json"
+                  async with TuiTest.ephemeral("unicode-lines-" + mode) as terminal:
+                      await terminal.run(sys.executable, "-I", "-c", CHILD, str(out),
+                                         cols=80, rows=24, wait_ready=False)
+                      await terminal.get_by_text("READY_CAPTURE").expect(timeout=20000)
+                      screen = (await terminal.text()).splitlines()
                       await terminal.type("q")
                       await terminal.wait_exit(timeout=15000)
                       state = await terminal.state()
                       assert state.exited == 0 and state.exit_signal is None, (state.exited, state.exit_signal)
-                  results = json.loads(result.read_text(encoding="utf-8"))
-                  results["python"] = sys.version.split()[0]
-                  try:
-                      results["windows_curses"] = importlib.metadata.version("windows-curses")
-                  except importlib.metadata.PackageNotFoundError:
-                      results["windows_curses"] = None
-                  results["screen"] = captured
-                  print("BACKLOG_PROBE_RESULT", json.dumps(results, ensure_ascii=True, sort_keys=True))
-          if __name__ == "__main__":
-              asyncio.run(main())
-          '@ | Set-Content -Path $probe -Encoding utf8
-          python $probe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: VisiData separated diagnostics (3.15 candidate)
-        id: visidata_candidate
-        continue-on-error: true
-        timeout-minutes: 4
-        shell: pwsh
-        run: |
-          @'
-          visidata==3.5.1 --hash=sha256:bafc1bece51c2f32c85b931b297904d31cec061686a75f1e03fee94404b46c3e
-          python-dateutil==2.9.0.post0 --hash=sha256:a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427
-          six==1.17.0 --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274
-          standard-mailcap==3.13.0 --hash=sha256:4f509e11cb5a4700e91118630447643398b183ff3bb734011c8c030b3d671f0a
-          '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\visidata-requirements.txt"
-          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r "$env:RUNNER_TEMP\visidata-requirements.txt"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $probe = Join-Path $env:RUNNER_TEMP 'visidata_resize_probe.py'
-          @'
-          """AI-assisted issue #74 diagnostic: separate navigation from resize in the real app."""
-          import asyncio
-          import csv
-          import importlib.metadata
-          import json
-          from pathlib import Path
-          import sys
-          import tempfile
-          from tui_test import TuiTest
+                  data = json.loads(out.read_text(encoding="utf-8"))
+                  data["screen"] = [x.rstrip() for x in screen if x.strip()]
+                  data["mode"] = mode
+                  data["python"] = sys.version.split()[0]
+                  print("UNICODE_LINES_RESULT", json.dumps(data, sort_keys=True), flush=True)
+                  output_path.write_text(json.dumps(data), encoding="utf-8")
+                  return data
           
-          CHILD = r'''
-          import faulthandler
-          import runpy
-          import sys
-          import traceback
-          
-          log_path, *args = sys.argv[1:]
-          with open(log_path, "w", encoding="utf-8", buffering=1) as log:
-              faulthandler.enable(file=log)
-              sys.argv[:] = ["visidata", *args]
-              try:
-                  runpy.run_module("visidata", run_name="__main__", alter_sys=True)
-              except SystemExit as exc:
-                  print("APP_SYSTEM_EXIT", repr(exc.code), file=log)
-                  raise
-              except BaseException:
-                  traceback.print_exc(file=log)
-                  raise
+          def check(data, baseline=None):
+              targets = {"block_str": 0x2593, "omega_str": 0x03a9, "accent_str": 0xe9}
+              tested = 0
+              bad = []
+              controls = 0
+              for key, observed in data["cases"].items():
+                  parts = key.split("/")
+                  case = parts[2]
+                  if case in targets:
+                      tested += 1
+                      expected = {"chars": [targets[case]] * 3, "reverse": [True] * 3}
+                      if observed != expected:
+                          bad.append((key, observed, expected))
+                  else:
+                      controls += 1
+                      if baseline is not None:
+                          assert observed == baseline["cases"][key], (key, observed, baseline["cases"][key])
+              print("UNICODE_LINES_SUMMARY", json.dumps({"mode": data["mode"], "unicode_cases": tested,
+                    "mismatches": len(bad), "control_cases": controls, "invalid_cases": len(data["invalid"])}), flush=True)
+              if baseline is None:
+                  assert any("/block_str/" in row[0] for row in bad), "Original issue was not reproduced"
               else:
-                  print("APP_RETURNED", file=log)
-          '''
-          
-          TRANSITIONS = ((120, 24), (50, 24), (100, 35), (70, 16), (80, 24))
-          
-          async def exercise_case(mode):
-              result = {"mode": mode, "python": sys.version.split()[0],
-                        "visidata": importlib.metadata.version("visidata"),
-                        "resize_transitions": [], "navigations": 0, "stage": "setup"}
-              try:
-                  result["windows_curses"] = importlib.metadata.version("windows-curses")
-              except importlib.metadata.PackageNotFoundError:
-                  result["windows_curses"] = None
-              with tempfile.TemporaryDirectory(prefix="wc-visidata-") as directory:
-                  temp = Path(directory)
-                  data = temp / "resize-fixture.csv"
-                  log = temp / "app-diagnostics.txt"
-                  with data.open("w", newline="", encoding="utf-8") as file:
-                      writer = csv.writer(file)
-                      writer.writerow(["case_id", "category", "description", "quantity",
-                                       "price", "status", "tail_field"])
-                      for index in range(60):
-                          writer.writerow([f"ROW{index:03}", "synthetic", f"description-{index}",
-                                           index, "10", "ready", f"END{index:03}"])
-                  before = data.read_bytes()
-                  try:
-                      async with TuiTest.ephemeral("visidata-" + mode) as terminal:
-                          env = {key: str(temp) for key in
-                                 ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
-                                  "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")}
-                          try:
-                              result["stage"] = "initial row"
-                              await terminal.run(sys.executable, "-I", "-c", CHILD, str(log),
-                                                 "-N", "--visidata-dir=" + str(temp / "vd"),
-                                                 "--motd-url=", "--debug", str(data),
-                                                 cols=80, rows=24, cwd=str(temp), env=env, wait_ready=False)
-                              await terminal.get_by_text("ROW000").expect(timeout=15000)
-                              initial = await terminal.state()
-                              assert (initial.cols, initial.rows) == (80, 24)
-                              result["initial_row_visible"] = True
-                              # Navigation-only is a separate control; resize-only checks
-                              # every screen size and a clean key-driven exit without End/Home.
-                              steps = ((80, 24),) if mode == "navigation" else TRANSITIONS
-                              for cols, rows in steps:
-                                  if mode != "navigation":
-                                      result["stage"] = f"resize {cols}x{rows}"
-                                      await terminal.resize(cols, rows)
-                                      # Let the terminal deliver the actual resize notification.
-                                      await asyncio.sleep(0.35)
-                                      state = await terminal.state()
-                                      assert state.exited is None, (state.exited, state.exit_signal)
-                                      assert (state.cols, state.rows) == (cols, rows)
-                                      await terminal.get_by_text("ROW000").expect(timeout=10000)
-                                      result["resize_transitions"].append([cols, rows])
-                                  if mode != "resize_only":
-                                      result["stage"] = f"End at {cols}x{rows}"
-                                      await terminal.press("End")
-                                      await terminal.get_by_text("ROW059").expect(timeout=10000)
-                                      result["stage"] = f"Home at {cols}x{rows}"
-                                      await terminal.press("Home")
-                                      await terminal.get_by_text("ROW000").expect(timeout=10000)
-                                      state = await terminal.state()
-                                      assert "ROW000" in state.text and "ROW059" not in state.text
-                                      result["navigations"] += 1
-                              result["stage"] = "quit"
-                              await terminal.type("q")
-                              await terminal.wait_exit(timeout=10000)
-                              state = await terminal.state()
-                              result["exit_code"] = state.exited
-                              result["exit_signal"] = state.exit_signal
-                              assert state.exited == 0 and state.exit_signal is None
-                          except Exception:
-                              # Capture before the session context closes. Never mistake
-                              # a harness timeout for an application crash.
-                              try:
-                                  state = await terminal.state()
-                                  result["exit_code"] = state.exited
-                                  result["exit_signal"] = state.exit_signal
-                                  result["last_screen"] = state.text[-3500:]
-                                  result["terminal_size"] = [state.cols, state.rows]
-                              except Exception as capture_error:
-                                  result["capture_error"] = repr(capture_error)
-                              raise
-                      assert before == data.read_bytes(), "The synthetic CSV was modified"
-                  except Exception as exc:
-                      result["failure"] = repr(exc)
-                  finally:
-                      result["app_diagnostics"] = log.read_text(encoding="utf-8", errors="replace")[-6000:] if log.exists() else None
-              result["passed"] = "failure" not in result
-              print("VISIDATA_DIAGNOSTIC_RESULT", json.dumps(result, sort_keys=True), flush=True)
-              return result["passed"]
-          
-          async def main():
-              results = [await exercise_case(mode) for mode in ("navigation", "resize_only", "resize_navigation")]
-              if not all(results):
-                  raise SystemExit(1)
+                  assert data["cases"].keys() == baseline["cases"].keys()
+                  assert data["invalid"] == baseline["invalid"], (data["invalid"], baseline["invalid"])
+                  assert not bad, bad
+                  assert any("LINE:" in line and chr(0x2593)*5 in line for line in data["screen"]), data["screen"]
+                  assert any("CONTROL:" in line and chr(0x2593)*5 in line for line in data["screen"]), data["screen"]
+                  assert sum(line.strip() == chr(0x2593) for line in data["screen"]) >= 5, data["screen"]
           
           if __name__ == "__main__":
-              asyncio.run(main())
+              mode = sys.argv[1]
+              path = Path(sys.argv[2])
+              result = asyncio.run(run(mode, path))
+              check(result, json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")) if mode == "patched" else None)
           '@ | Set-Content -Path $probe -Encoding utf8
-          python $probe
+          python $probe baseline "$env:RUNNER_TEMP\unicode-baseline.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Set up released-wheel baseline Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: '3.14.3'
-          architecture: x64
-      - name: Install official 2.4.2 baseline and pinned test harness
+      - name: Apply independent experimental patch to disposable checkout
         shell: pwsh
+        working-directory: source
         run: |
-          'windows-curses==2.4.2 --hash=sha256:6c22cb0310500dfbfe54c76354e37070e300d5473596d48ac4f9c65b2d578b6f' | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\baseline-requirements.txt"
-          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r "$env:RUNNER_TEMP\baseline-requirements.txt"
+          $patch = Join-Path $env:RUNNER_TEMP 'unicode-lines.patch'
+          $content = @'
+          --- a/py315/_cursesmodule.c
+          +++ b/py315/_cursesmodule.c
+          @@ -521,6 +521,28 @@
+               return 0;
+           }
+           
+          +/* PDCurses stores a BMP character directly in the character bits of
+          +   chtype. Do not encode single Unicode line-drawing characters to a
+          +   legacy byte, which changes the character in a wide PDCurses window.
+          +   Keep the existing narrow conversion for bytes, integers, ASCII and
+          +   unsupported characters. */
+          +static int
+          +PyCurses_ConvertLineToChtype(PyCursesWindowObject *win, PyObject *obj,
+          +                            chtype *ch)
+          +{
+          +#ifdef PDC_WIDE
+          +    if (PyUnicode_Check(obj) && PyUnicode_GET_LENGTH(obj) == 1) {
+          +        Py_UCS4 value = PyUnicode_READ_CHAR(obj, 0);
+          +        if (value > 128 && value <= 0xffff &&
+          +            !(value >= 0xd800 && value <= 0xdfff)) {
+          +            *ch = (chtype)value;
+          +            return 1;
+          +        }
+          +    }
+          +#endif
+          +    return PyCurses_ConvertToChtype(win, obj, ch);
+          +}
+          +
+           /* Convert an object to a byte (chtype) or a character (cchar_t):
+           
+               - int
+          @@ -2066,7 +2088,7 @@
+           {
+               chtype ch_;
+           
+          -    if (!PyCurses_ConvertToChtype(self, ch, &ch_))
+          +    if (!PyCurses_ConvertLineToChtype(self, ch, &ch_))
+                   return NULL;
+               if (group_left_1) {
+                   if (wmove(self->win, y, x) == ERR) {
+          @@ -2986,7 +3008,7 @@
+           {
+               chtype ch_;
+           
+          -    if (!PyCurses_ConvertToChtype(self, ch, &ch_))
+          +    if (!PyCurses_ConvertLineToChtype(self, ch, &ch_))
+                   return NULL;
+               if (group_left_1) {
+                   if (wmove(self->win, y, x) == ERR) {
+          '@
+          [IO.File]::WriteAllText($patch, ($content.Replace("`r`n", "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+          git apply --check $patch
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r "$env:RUNNER_TEMP\tui-test-requirements.txt"
+          git apply $patch
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Compare released 2.4.2 baseline
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git diff --stat
+          git diff -- py315/_cursesmodule.c
+      - name: Build experimental wheel (not for distribution)
+        shell: pwsh
+        working-directory: source
+        run: |
+          python setup.py clean --all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -LiteralPath dist -Recurse -Force
+          python setup.py build_ext --force bdist_wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wheels = @(Get-ChildItem dist -Filter '*.whl')
+          if ($wheels.Count -ne 1 -or $wheels[0].Name -notmatch 'cp315-cp315-win_amd64\.whl$') { throw 'Unexpected experimental wheel' }
+          python -m pip --isolated install --force-reinstall --no-index --no-deps $wheels[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify Unicode fix and unchanged narrow behavior
+        shell: pwsh
         timeout-minutes: 3
-        shell: pwsh
         run: |
-          python "$env:RUNNER_TEMP\curses_backlog_probe.py"
+          python "$env:RUNNER_TEMP\unicode_lines_probe.py" patched "$env:RUNNER_TEMP\unicode-patched.json" "$env:RUNNER_TEMP\unicode-baseline.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: VisiData separated diagnostics (released 2.4.2)
-        id: visidata_release
-        continue-on-error: true
-        timeout-minutes: 4
-        shell: pwsh
-        run: |
-          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r "$env:RUNNER_TEMP\visidata-requirements.txt"
+          python "$env:RUNNER_TEMP\curses_terminal_smoke.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python "$env:RUNNER_TEMP\visidata_resize_probe.py"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Require both VisiData diagnostic suites to pass
-        shell: pwsh
-        run: |
-          if ('${{ steps.visidata_candidate.outcome }}' -ne 'success' -or '${{ steps.visidata_release.outcome }}' -ne 'success') {
-            throw 'One or both VisiData probes did not pass. Inspect the individual steps.'
-          }
