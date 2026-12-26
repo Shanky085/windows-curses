@@ -1,4 +1,4 @@
-name: Verify issue 22 backport against current upstream main
+name: Verify issue 22 on supported Python 3.12 and 3.13
 on:
   push:
     branches: [verify-pr88]
@@ -9,6 +9,16 @@ jobs:
     if: github.repository == 'Shanky085/windows-curses'
     runs-on: windows-2022
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: '3.12.10'
+            src: py312
+            tag: cp312
+          - python: '3.13.11'
+            src: py313
+            tag: cp313
     steps:
       - name: Get the exact upstream main source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -27,7 +37,7 @@ jobs:
       - name: Set up stable Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
-          python-version: '3.14.3'
+          python-version: '${{ matrix.python }}'
           architecture: x64
       - name: Install build tools for Python
         run: |
@@ -50,20 +60,13 @@ jobs:
         working-directory: source
         run: |
           $wheels = @(Get-ChildItem dist -Filter '*.whl')
-          if ($wheels.Count -ne 1 -or $wheels[0].Name -notmatch 'cp314-cp314-win_amd64\.whl$') { throw 'Unexpected wheel' }
+          if ($wheels.Count -ne 1 -or $wheels[0].Name -notmatch '${{ matrix.tag }}-${{ matrix.tag }}-win_amd64\.whl$') { throw 'Unexpected wheel' }
           python --version
           python -m pip --isolated install --no-index --no-deps $wheels[0].FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -c "import curses, _curses, _curses_panel; import importlib.metadata; print(importlib.metadata.version('windows-curses')); print('All imports successful')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-FileHash $wheels[0].FullName -Algorithm SHA256
-      - name: Save test wheel
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: windows-curses-main-cp314-win-amd64-unpatched
-          path: source/dist/*.whl
-          if-no-files-found: error
-          retention-days: 3
       - name: Install pinned terminal test harness
         shell: pwsh
         run: |
@@ -351,9 +354,9 @@ jobs:
         run: |
           $patch = Join-Path $env:RUNNER_TEMP 'unicode-lines.patch'
           $content = @'
-          --- a/py314/_cursesmodule.c
-          +++ b/py314/_cursesmodule.c
-          @@ -408,6 +408,28 @@
+          --- a/py312/_cursesmodule.c
+          +++ b/py312/_cursesmodule.c
+          @@ -294,6 +294,28 @@
                return 0;
            }
            
@@ -382,7 +385,7 @@ jobs:
            /* Convert an object to a byte (chtype) or a character (cchar_t):
            
                - int
-          @@ -1841,7 +1863,7 @@
+          @@ -1655,7 +1677,7 @@
            {
                chtype ch_;
            
@@ -391,7 +394,7 @@ jobs:
                    return NULL;
                if (group_left_1) {
                    if (wmove(self->win, y, x) == ERR) {
-          @@ -2629,7 +2651,7 @@
+          @@ -2450,7 +2472,7 @@
            {
                chtype ch_;
            
@@ -401,6 +404,9 @@ jobs:
                if (group_left_1) {
                    if (wmove(self->win, y, x) == ERR)
           '@
+          if ('${{ matrix.src }}' -eq 'py313') {
+            $content = $content.Replace('py312/', 'py313/').Replace('@@ -1655,7 +1677,7 @@', '@@ -1657,7 +1679,7 @@').Replace('@@ -2450,7 +2472,7 @@', '@@ -2451,7 +2473,7 @@')
+          }
           [IO.File]::WriteAllText($patch, ($content.Replace("`r`n", "`n") + "`n"), [Text.UTF8Encoding]::new($false))
           git apply --check $patch
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -409,7 +415,7 @@ jobs:
           git diff --check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git diff --stat
-          git diff -- py314/_cursesmodule.c
+          git diff -- ${{ matrix.src }}/_cursesmodule.c
       - name: Build experimental wheel (not for distribution)
         shell: pwsh
         working-directory: source
@@ -420,7 +426,7 @@ jobs:
           python setup.py build_ext --force bdist_wheel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $wheels = @(Get-ChildItem dist -Filter '*.whl')
-          if ($wheels.Count -ne 1 -or $wheels[0].Name -notmatch 'cp314-cp314-win_amd64\.whl$') { throw 'Unexpected experimental wheel' }
+          if ($wheels.Count -ne 1 -or $wheels[0].Name -notmatch '${{ matrix.tag }}-${{ matrix.tag }}-win_amd64\.whl$') { throw 'Unexpected experimental wheel' }
           python -m pip --isolated install --force-reinstall --no-index --no-deps $wheels[0].FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify Unicode fix and unchanged narrow behavior
