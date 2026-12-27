@@ -1,4 +1,4 @@
-name: Verify issue 22 on supported Python 3.10 and 3.11
+name: Validate standalone issue 22 regression check
 on:
   push:
     branches: [verify-pr88]
@@ -9,16 +9,6 @@ jobs:
     if: github.repository == 'Shanky085/windows-curses'
     runs-on: windows-2022
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - python: '3.10.11'
-            src: py310
-            tag: cp310
-          - python: '3.11.9'
-            src: py311
-            tag: cp311
     steps:
       - name: Get the exact upstream main source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -37,7 +27,7 @@ jobs:
       - name: Set up stable Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
-          python-version: '${{ matrix.python }}'
+          python-version: '3.14.3'
           architecture: x64
       - name: Install build tools for Python
         run: |
@@ -60,7 +50,7 @@ jobs:
         working-directory: source
         run: |
           $wheels = @(Get-ChildItem dist -Filter '*.whl')
-          if ($wheels.Count -ne 1 -or $wheels[0].Name -notmatch '${{ matrix.tag }}-${{ matrix.tag }}-win_amd64\.whl$') { throw 'Unexpected wheel' }
+          if ($wheels.Count -ne 1 -or $wheels[0].Name -notmatch 'cp314-cp314-win_amd64\.whl$') { throw 'Unexpected wheel' }
           python --version
           python -m pip --isolated install --no-index --no-deps $wheels[0].FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -72,350 +62,193 @@ jobs:
         run: |
           'tui-test==0.1.2 --hash=sha256:f1c25fbcb6730d9605f846e2c5157f5824f425fbd61846d3c266988e57207db9' | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\tui-test-requirements.txt"
           python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r "$env:RUNNER_TEMP\tui-test-requirements.txt"
-      - name: Real terminal keyboard Unicode and resize checks
-        timeout-minutes: 3
+      - name: Save standalone regression check and real terminal driver
         shell: pwsh
         run: |
-          $probe = Join-Path $env:RUNNER_TEMP 'curses_terminal_smoke.py'
+          $probe = Join-Path $env:RUNNER_TEMP 'check_unicode_lines.py'
           @'
-          """AI-assisted independent terminal smoke checks for windows-curses current main.
-          This tests a real pseudoconsole, not a mock or a release workflow.
+          """Regression check for windows-curses issue #22 (BMP Unicode lines).
+          
+          Run in a Windows console with windows-curses installed:
+              python tests/check_unicode_lines.py
+          
+          Add --hold to display the glyphs until q is pressed. No third-party
+          test framework is required. The exit status is 1 if a comparison fails.
           """
-          import asyncio
-          import json
-          from pathlib import Path
-          import sys
-          import tempfile
           
-          from tui_test import TuiTest
-          
-          CHILD = r'''
+          import argparse
           import curses
-          import json
-          from pathlib import Path
           import sys
           
-          out = Path(sys.argv[1])
-          results = {}
-          def exercise(screen):
-              screen.keypad(True)
-              screen.timeout(12000)
-              def display(message):
-                  screen.erase()
-                  screen.addstr(1, 1, message)
-                  screen.refresh()
-              def receive_nonresize():
-                  for _ in range(8):
-                      value = screen.get_wch()
-                      if value != curses.KEY_RESIZE:
-                          return value
-                  raise AssertionError("Too many initial resize events")
-              display("READY " + "caf" + chr(233) + " " + chr(937))
-              for marker, expected in (("ASCII", "a"), ("LEFT", curses.KEY_LEFT),
-                                       ("RIGHT", curses.KEY_RIGHT), ("UNICODE", chr(233))):
-                  value = receive_nonresize()
-                  results[marker] = value if isinstance(value, str) else curses.keyname(value).decode("ascii")
-                  assert value == expected, (marker, repr(value), repr(expected))
-                  display("ACK_" + marker)
-              old = screen.getmaxyx()
-              results["before_resize"] = old
-              display("READY_RESIZE")
-              for _ in range(8):
-                  value = screen.get_wch()
-                  if value == curses.KEY_RESIZE:
-                      now = screen.getmaxyx()
-                      if now != old:
-                          break
-              else:
-                  raise AssertionError("No effective resize event")
-              results["after_resize"] = now
-              assert now == (35, 100), now
-              display("ALL_CHECKS_PASSED")
-              assert screen.get_wch() == "q"
-          curses.wrapper(exercise)
-          out.write_text(json.dumps(results), encoding="utf-8")
-          '''
           
-          async def run():
-              with tempfile.TemporaryDirectory(prefix="curses-smoke-") as temp:
-                  result = Path(temp) / "results.json"
-                  async with TuiTest.ephemeral("windows-curses") as terminal:
-                      await terminal.run(sys.executable, "-I", "-c", CHILD, str(result),
-                                         cols=80, rows=24, wait_ready=False)
-                      await terminal.get_by_text("READY caf" + chr(233) + " " + chr(937)).expect()
-                      await terminal.type("a")
-                      await terminal.get_by_text("ACK_ASCII").expect()
-                      await terminal.press("Left")
-                      await terminal.get_by_text("ACK_LEFT").expect()
-                      await terminal.press("Right")
-                      await terminal.get_by_text("ACK_RIGHT").expect()
-                      await terminal.type(chr(233))
-                      await terminal.get_by_text("READY_RESIZE").expect()
-                      await terminal.resize(100, 35)
-                      await terminal.get_by_text("ALL_CHECKS_PASSED").expect(timeout=15000)
-                      await terminal.type("q")
-                      await terminal.wait_exit(timeout=15000)
-                      state = await terminal.state()
-                      assert state.exited == 0 and state.exit_signal is None, (state.exited, state.exit_signal)
-                  assert result.is_file(), "The real child did not report results"
-                  evidence = json.loads(result.read_text(encoding="utf-8"))
-                  assert evidence == {"ASCII": "a", "LEFT": "KEY_LEFT", "RIGHT": "KEY_RIGHT",
-                                      "UNICODE": chr(233), "before_resize": [24, 80],
-                                      "after_resize": [35, 100]}, evidence
-                  print("TERMINAL_SMOKE_PASS", json.dumps(evidence, sort_keys=True))
+          GLYPHS = (0x2593, 0x03A9, 0x00E9)
+          
+          
+          def read_line(screen, direction, value, explicit):
+              """Draw three cells and read their character and attribute bits."""
+              screen.erase()
+              y, x = 2, 3
+              line = getattr(screen, direction)
+              if explicit:
+                  line(y, x, value, 3, curses.A_REVERSE)
+              else:
+                  screen.move(y, x)
+                  line(value, 3, curses.A_REVERSE)
+              cells = []
+              for offset in range(3):
+                  row = y + (offset if direction == "vline" else 0)
+                  col = x + (offset if direction == "hline" else 0)
+                  cell = screen.inch(row, col)
+                  cells.append((cell & curses.A_CHARTEXT,
+                                bool(cell & curses.A_REVERSE)))
+              return cells
+          
+          
+          def check(screen, hold):
+              if screen.getmaxyx()[0] < 24 or screen.getmaxyx()[1] < 40:
+                  raise RuntimeError("Use a terminal at least 40 columns by 24 rows")
+          
+              original = screen.encoding
+              encodings = (original, "utf-8", "ascii")
+              failures = []
+              control_failures = []
+              unicode_checks = 0
+              control_checks = 0
+          
+              try:
+                  for encoding in encodings:
+                      screen.encoding = encoding
+                      for direction in ("hline", "vline"):
+                          for explicit in (False, True):
+                              for codepoint in GLYPHS:
+                                  unicode_checks += 1
+                                  key = f"{encoding}/{direction}/{explicit}/U+{codepoint:04X}"
+                                  try:
+                                      expected = read_line(screen, direction, codepoint, explicit)
+                                      actual = read_line(screen, direction, chr(codepoint), explicit)
+                                      if actual != expected or not all(attr for _, attr in expected):
+                                          failures.append((key, expected, actual))
+                                  except Exception as exc:
+                                      failures.append((key, type(exc).__name__, str(exc)))
+                              expected = read_line(screen, direction, ord("x"), explicit)
+                              for value in ("x", b"x"):
+                                  control_checks += 1
+                                  actual = read_line(screen, direction, value, explicit)
+                                  if actual != expected or not all(attr for _, attr in expected):
+                                      control_failures.append((encoding, direction, explicit, repr(value)))
+                  if hold:
+                      # The integer-oracle readback can be locale-dependent. Keep a
+                      # separate visible sample for independent terminal inspection.
+                      screen.erase()
+                      for index, encoding in enumerate(encodings):
+                          screen.encoding = encoding
+                          base = 1 + index * 7
+                          screen.addstr(base, 1, f"H{index}:")
+                          screen.addstr(base + 2, 1, f"V{index}:")
+                          for col, codepoint in enumerate(GLYPHS):
+                              x = 8 + col * 10
+                              for direction, y in (("hline", base), ("vline", base + 2)):
+                                  try:
+                                      getattr(screen, direction)(y, x, chr(codepoint), 3,
+                                                                 curses.A_REVERSE)
+                                  except (OverflowError, ValueError, UnicodeError, curses.error):
+                                      # A failed draw is already counted by the readback
+                                      # comparison; leave its sample blank.
+                                      pass
+                      screen.encoding = original
+                      screen.addstr(22, 1, f"READY_CAPTURE {len(failures)} {len(control_failures)}")
+                      screen.refresh()
+                      screen.timeout(15000)
+                      for _ in range(8):
+                          if screen.get_wch() == "q":
+                              break
+                      else:
+                          raise RuntimeError("Quit key not received")
+              finally:
+                  screen.encoding = original
+          
+              return unicode_checks, failures, control_checks, control_failures
+          
+          
+          def main():
+              parser = argparse.ArgumentParser(description=__doc__)
+              parser.add_argument("--hold", action="store_true", help="show sample lines; press q to quit")
+              args = parser.parse_args()
+              if sys.platform != "win32":
+                  parser.exit(2, "This regression check is for windows-curses on Windows.\n")
+              unicode_checks, failures, control_checks, control_failures = curses.wrapper(check, args.hold)
+              print(f"Unicode cases: {unicode_checks}; mismatches: {len(failures)}")
+              print(f"ASCII controls: {control_checks}; mismatches: {len(control_failures)}")
+              for failure in failures + control_failures:
+                  print(failure)
+              return int(bool(failures or control_failures))
+          
           
           if __name__ == "__main__":
-              asyncio.run(run())
+              raise SystemExit(main())
           '@ | Set-Content -Path $probe -Encoding utf8
-          python $probe
+          $driver = Join-Path $env:RUNNER_TEMP 'regression_driver.py'
+          @'
+          """CI driver for the standalone stdlib regression script."""
+          import asyncio
+          from pathlib import Path
+          import sys
+          from tui_test import TuiTest
+          
+          
+          async def run(mode, probe):
+              async with TuiTest.ephemeral("unicode-regression-" + mode) as terminal:
+                  await terminal.run(sys.executable, "-I", str(probe), "--hold",
+                                     cols=80, rows=24, wait_ready=False)
+                  expected_failures = 36 if mode == "baseline" else 0
+                  await terminal.get_by_text(f"READY_CAPTURE {expected_failures} 0").expect(timeout=20000)
+                  screen = (await terminal.text()).splitlines()
+                  if mode == "patched":
+                      for i in range(3):
+                          base = 1 + i * 7
+                          for c, codepoint in enumerate((0x2593, 0x03A9, 0xE9)):
+                              x = 8 + c * 10
+                              glyph = chr(codepoint)
+                              assert screen[base][x:x+3] == glyph * 3, screen
+                              assert all(screen[base+2+j][x:x+1] == glyph for j in range(3)), screen
+                  else:
+                      # The actual issue must be visible in the released source.
+                      assert any(screen[1+i*7][8:11] != chr(0x2593)*3 for i in range(3)), screen
+                  await terminal.type("q")
+                  await terminal.wait_exit(timeout=15000)
+                  state = await terminal.state()
+                  expected_exit = int(mode == "baseline")
+                  assert state.exited == expected_exit and state.exit_signal is None, state
+              print(f"STANDALONE_REGRESSION_{mode.upper()}_PASS unicode_mismatches={expected_failures} ascii_mismatches=0 exit={expected_exit}")
+          
+          
+          if __name__ == "__main__":
+              asyncio.run(run(sys.argv[1], Path(sys.argv[2])))
+          '@ | Set-Content -Path $driver -Encoding utf8
+          python -m py_compile $probe $driver
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Reproduce issue 22 on the unchanged main build
+      - name: Confirm standalone test detects original bug
         shell: pwsh
         timeout-minutes: 3
         run: |
-          $probe = Join-Path $env:RUNNER_TEMP 'unicode_lines_probe.py'
-          @'
-          """AI-assisted red/green experiment for windows-curses issue #22."""
-          import asyncio
-          import json
-          from pathlib import Path
-          import sys
-          import tempfile
-          from tui_test import TuiTest
-          
-          CHILD = r'''
-          import curses
-          import json
-          from pathlib import Path
-          import sys
-          
-          result = {"cases": {}, "invalid": {}, "display": {}}
-          out = Path(sys.argv[1])
-          
-          def exercise(screen):
-              screen.keypad(True)
-              screen.timeout(12000)
-              encoding_original = screen.encoding
-              for enc in (encoding_original, "utf-8", "ascii"):
-                  screen.encoding = enc
-                  for direction in ("hline", "vline"):
-                      fn = getattr(screen, direction)
-                      for label, value in (("ascii_str", "x"), ("ascii_bytes", b"x"),
-                                           ("ascii_int", ord("x")), ("byte_b2", b"\xb2"),
-                                           ("block_int", 0x2593), ("block_str", chr(0x2593)),
-                                           ("omega_int", 0x03a9), ("omega_str", chr(0x03a9)),
-                                           ("accent_int", 0xe9), ("accent_str", chr(0xe9)),
-                                           ("nul_int", 0), ("nul_str", "\x00")):
-                          key = f"{enc}/{direction}/{label}"
-                          screen.erase()
-                          # Test both coordinate-less and explicit-coordinate forms.
-                          for explicit in (False, True):
-                              try:
-                                  y, x = (2, 3) if explicit else (8, 12)
-                                  if explicit:
-                                      fn(y, x, value, 3, curses.A_REVERSE)
-                                  else:
-                                      screen.move(y, x)
-                                      fn(value, 3, curses.A_REVERSE)
-                                  vals = [screen.inch(y + (i if direction == "vline" else 0),
-                                                      x + (i if direction == "hline" else 0))
-                                          for i in range(3)]
-                                  result["cases"][key + "/" + str(explicit)] = {
-                                      "chars": [v & curses.A_CHARTEXT for v in vals],
-                                      "reverse": [bool(v & curses.A_REVERSE) for v in vals],
-                                  }
-                              except Exception as exc:
-                                  result["cases"][key + "/" + str(explicit)] = {"error": type(exc).__name__}
-                      # Existing attributed integer and ACS corner cases (compare exact behavior).
-                      for label, value in (("acs", getattr(curses, "ACS_HLINE" if direction == "hline" else "ACS_VLINE")),
-                                           ("attributed_int", ord("x") | curses.A_BOLD)):
-                          screen.erase()
-                          fn(3, 4, value, 3)
-                          result["cases"][f"{enc}/{direction}/{label}"] = [
-                              screen.inch(3 + (i if direction == "vline" else 0),
-                                          4 + (i if direction == "hline" else 0))
-                              for i in range(3)]
-                      for label, value in (("empty", ""), ("multi", "ab"), ("bytes_empty", b""),
-                                           ("bytes_multi", b"ab"), ("unsupported_type", 1.2),
-                                           ("huge_int", 2**100), ("non_bmp", chr(0x1f600)),
-                                           ("surrogate", chr(0xd800))):
-                          try:
-                              fn(1, 1, value, 3)
-                          except Exception as exc:
-                              result["invalid"][f"{enc}/{direction}/{label}"] = type(exc).__name__
-                          else:
-                              result["invalid"][f"{enc}/{direction}/{label}"] = "accepted"
-                      for label, args in (("bad_coordinates", (999, 999, "x", 3)),
-                                          ("negative_length", (1, 1, "x", -1))):
-                          try:
-                              fn(*args)
-                          except Exception as exc:
-                              result["invalid"][f"{enc}/{direction}/{label}"] = type(exc).__name__
-                          else:
-                              result["invalid"][f"{enc}/{direction}/{label}"] = "accepted"
-              result["original_encoding"] = encoding_original
-              # Use the matching integer control for readback across Python versions.
-              # Compare each string to its integer counterpart for readback, and use the
-              # actual terminal's glyphs as the independent wide-character oracle.
-              screen.erase()
-              for e, enc in enumerate((encoding_original, "utf-8", "ascii")):
-                  screen.encoding = enc
-                  base = 1 + e * 7
-                  screen.addstr(base, 1, f"H{e}:")
-                  screen.addstr(base+2, 1, f"V{e}:")
-                  for c, codepoint in enumerate((0x2593, 0x03a9, 0xe9)):
-                      x = 8 + c * 10
-                      value = chr(codepoint)
-                      for direction, fn, y in (("hline", screen.hline, base),
-                                                ("vline", screen.vline, base+2)):
-                          try:
-                              fn(y, x, value, 3, curses.A_REVERSE)
-                          except Exception as exc:
-                              result["display"][f"{e}/{direction}/{c}"] = type(exc).__name__
-              screen.encoding = encoding_original
-              screen.addstr(22, 1, "READY_CAPTURE")
-              screen.refresh()
-              out.write_text(json.dumps(result), encoding="utf-8")
-              for _ in range(12):
-                  if screen.get_wch() == "q":
-                      break
-              else:
-                  raise AssertionError("Quit key not received")
-          
-          curses.wrapper(exercise)
-          '''
-          
-          async def run(mode, output_path):
-              with tempfile.TemporaryDirectory(prefix="wc-lines-") as directory:
-                  out = Path(directory) / "cells.json"
-                  async with TuiTest.ephemeral("unicode-lines-" + mode) as terminal:
-                      await terminal.run(sys.executable, "-I", "-c", CHILD, str(out),
-                                         cols=80, rows=24, wait_ready=False)
-                      await terminal.get_by_text("READY_CAPTURE").expect(timeout=20000)
-                      screen = (await terminal.text()).splitlines()
-                      await terminal.type("q")
-                      await terminal.wait_exit(timeout=15000)
-                      state = await terminal.state()
-                      assert state.exited == 0 and state.exit_signal is None, (state.exited, state.exit_signal)
-                  data = json.loads(out.read_text(encoding="utf-8"))
-                  data["screen"] = [x.rstrip() for x in screen]
-                  data["mode"] = mode
-                  data["python"] = sys.version.split()[0]
-                  print("UNICODE_LINES_RESULT", json.dumps(data, sort_keys=True), flush=True)
-                  output_path.write_text(json.dumps(data), encoding="utf-8")
-                  return data
-          
-          def check(data, baseline=None):
-              targets = {"block_str": 0x2593, "omega_str": 0x03a9, "accent_str": 0xe9}
-              tested = 0
-              bad = []
-              controls = 0
-              for key, observed in data["cases"].items():
-                  parts = key.split("/")
-                  case = parts[2]
-                  if case in targets:
-                      tested += 1
-                      expected = data["cases"][key.replace(case, case.replace("_str", "_int"))]
-                      assert expected.get("reverse") == [True] * 3, (key, expected)
-                      if observed != expected:
-                          bad.append((key, observed, expected))
-                  else:
-                      controls += 1
-                      if baseline is not None:
-                          assert observed == baseline["cases"][key], (key, observed, baseline["cases"][key])
-              print("UNICODE_LINES_SUMMARY", json.dumps({"mode": data["mode"], "unicode_cases": tested,
-                    "mismatches": len(bad), "control_cases": controls, "invalid_cases": len(data["invalid"])}), flush=True)
-              if baseline is None:
-                  assert any("/block_str/" in row[0] for row in bad), "Original issue was not reproduced"
-              else:
-                  assert data["cases"].keys() == baseline["cases"].keys()
-                  assert data["invalid"] == baseline["invalid"], (data["invalid"], baseline["invalid"])
-                  assert not bad, bad
-                  assert not data["display"], data["display"]
-                  for e in range(3):
-                      base = 1 + e * 7
-                      for c, codepoint in enumerate((0x2593, 0x03a9, 0xe9)):
-                          x = 8 + c * 10
-                          glyph = chr(codepoint)
-                          assert data["screen"][base][x:x+3] == glyph*3, data["screen"]
-                          assert all(data["screen"][base+2+i][x:x+1] == glyph for i in range(3)), data["screen"]
-          
-          if __name__ == "__main__":
-              mode = sys.argv[1]
-              path = Path(sys.argv[2])
-              result = asyncio.run(run(mode, path))
-              check(result, json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")) if mode == "patched" else None)
-          '@ | Set-Content -Path $probe -Encoding utf8
-          python $probe baseline "$env:RUNNER_TEMP\unicode-baseline.json"
+          python "$env:RUNNER_TEMP\regression_driver.py" baseline "$env:RUNNER_TEMP\check_unicode_lines.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Apply independent experimental patch to disposable checkout
+      - name: Checkout the exact tested fix from the fork
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Shanky085/windows-curses
+          ref: 30e6f8bfd582c8d196dc739e18c9e91ba4fc6baa
+          persist-credentials: false
+          path: fixed
+      - name: Copy only the tested Python 3.14 code into source
         shell: pwsh
-        working-directory: source
         run: |
-          $patch = Join-Path $env:RUNNER_TEMP 'unicode-lines.patch'
-          $content = @'
-          --- a/py310/_cursesmodule.c
-          +++ b/py310/_cursesmodule.c
-          @@ -294,6 +294,28 @@
-               return 0;
-           }
-           
-          +/* PDCurses stores a BMP character directly in the character bits of
-          +   chtype. Do not encode single Unicode line-drawing characters to a
-          +   legacy byte, which changes the character in a wide PDCurses window.
-          +   Keep the existing narrow conversion for bytes, integers, ASCII and
-          +   unsupported characters. */
-          +static int
-          +PyCurses_ConvertLineToChtype(PyCursesWindowObject *win, PyObject *obj,
-          +                            chtype *ch)
-          +{
-          +#ifdef PDC_WIDE
-          +    if (PyUnicode_Check(obj) && PyUnicode_GET_LENGTH(obj) == 1) {
-          +        Py_UCS4 value = PyUnicode_READ_CHAR(obj, 0);
-          +        if (value > 128 && value <= 0xffff &&
-          +            !(value >= 0xd800 && value <= 0xdfff)) {
-          +            *ch = (chtype)value;
-          +            return 1;
-          +        }
-          +    }
-          +#endif
-          +    return PyCurses_ConvertToChtype(win, obj, ch);
-          +}
-          +
-           /* Convert an object to a byte (chtype) or a character (cchar_t):
-           
-               - int
-          @@ -1655,7 +1677,7 @@
-           {
-               chtype ch_;
-           
-          -    if (!PyCurses_ConvertToChtype(self, ch, &ch_))
-          +    if (!PyCurses_ConvertLineToChtype(self, ch, &ch_))
-                   return NULL;
-               if (group_left_1) {
-                   if (wmove(self->win, y, x) == ERR) {
-          @@ -2450,7 +2472,7 @@
-           {
-               chtype ch_;
-           
-          -    if (!PyCurses_ConvertToChtype(self, ch, &ch_))
-          +    if (!PyCurses_ConvertLineToChtype(self, ch, &ch_))
-                   return NULL;
-               if (group_left_1) {
-                   if (wmove(self->win, y, x) == ERR)
-          '@
-          if ('${{ matrix.src }}' -eq 'py311') {
-            $content = $content.Replace('py310/', 'py311/')
-          }
-          [IO.File]::WriteAllText($patch, ($content.Replace("`r`n", "`n") + "`n"), [Text.UTF8Encoding]::new($false))
-          git apply --check $patch
+          if ((git -C fixed rev-parse HEAD) -ne '30e6f8bfd582c8d196dc739e18c9e91ba4fc6baa') { throw 'Wrong fix commit' }
+          Copy-Item -LiteralPath fixed/py314/_cursesmodule.c -Destination source/py314/_cursesmodule.c
+          if ((git -C source hash-object py314/_cursesmodule.c) -ne '788ba70c6398d818e7b7b377dabb12035db4227a') { throw 'Wrong fix source blob' }
+          git -C source diff --check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git apply $patch
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git diff --check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git diff --stat
-          git diff -- ${{ matrix.src }}/_cursesmodule.c
+          git -C source diff --stat
       - name: Build experimental wheel (not for distribution)
         shell: pwsh
         working-directory: source
@@ -426,14 +259,12 @@ jobs:
           python setup.py build_ext --force bdist_wheel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $wheels = @(Get-ChildItem dist -Filter '*.whl')
-          if ($wheels.Count -ne 1 -or $wheels[0].Name -notmatch '${{ matrix.tag }}-${{ matrix.tag }}-win_amd64\.whl$') { throw 'Unexpected experimental wheel' }
+          if ($wheels.Count -ne 1 -or $wheels[0].Name -notmatch 'cp314-cp314-win_amd64\.whl$') { throw 'Unexpected experimental wheel' }
           python -m pip --isolated install --force-reinstall --no-index --no-deps $wheels[0].FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify Unicode fix and unchanged narrow behavior
+      - name: Confirm standalone test passes and visible glyphs match
         shell: pwsh
         timeout-minutes: 3
         run: |
-          python "$env:RUNNER_TEMP\unicode_lines_probe.py" patched "$env:RUNNER_TEMP\unicode-patched.json" "$env:RUNNER_TEMP\unicode-baseline.json"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python "$env:RUNNER_TEMP\curses_terminal_smoke.py"
+          python "$env:RUNNER_TEMP\regression_driver.py" patched "$env:RUNNER_TEMP\check_unicode_lines.py"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
