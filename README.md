@@ -49,6 +49,22 @@ The patched `_cursesmodule.c` is linked against PDCurses to produce a wheel
 that provides the `_curses` module on Windows and allows the standard `curses`
 module to run.
 
+Example
+-------
+
+An interactive menu demonstrating borders, colors and keyboard input:
+
+![Interactive curses menu with Settings selected](examples/windows-curses-example.png)
+
+Captured from windows-curses 2.4.2 on 64-bit Windows with Python 3.14.3
+using a pseudoconsole and the tui-test screenshot renderer (terminal contents,
+not the Windows Terminal desktop chrome).
+
+To run the [example](examples/interactive-menu.py), install `windows-curses`
+and use a terminal at least 60 columns by 15 rows:
+
+    python examples/interactive-menu.py
+
 Unicode support
 ---------------
 
