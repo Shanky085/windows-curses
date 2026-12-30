@@ -4823,6 +4823,15 @@ _curses_assume_default_colors_impl(PyObject *module, int fg, int bg)
     PyCursesStatefulInitialised(module);
     PyCursesStatefulInitialisedColor(module);
 
+#ifdef PDCURSES
+    /* Unlike ncurses, PDCurses only enables -1 in init_pair() via
+       use_default_colors(). Validate first to preserve error semantics. */
+    if (fg >= -1 && fg < COLORS && bg >= -1 && bg < COLORS) {
+        if (use_default_colors() == ERR) {
+            return PyCursesCheckERR(module, ERR, "use_default_colors");
+        }
+    }
+#endif
     code = assume_default_colors(fg, bg);
     if (code != ERR) {
         Py_RETURN_NONE;
