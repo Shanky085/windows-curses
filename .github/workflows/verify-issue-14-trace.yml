@@ -1,0 +1,63 @@
+name: Verify opt-in Python tracing prototype
+on:
+  push:
+    branches: [verify-issue-14-trace]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Shanky085/windows-curses'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [release, debug]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.14'
+          architecture: x64
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+          toolset: '14.44'
+      - name: Verify baseline release and install build/test tools
+        shell: pwsh
+        run: |
+          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps windows-curses==2.4.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I -c "import curses; assert not hasattr(curses,'traceon') and not hasattr(curses,'traceoff'); print('BASELINE_TRACE_HOOKS_ABSENT')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: setuptools wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          'tui-test==0.1.2 --hash=sha256:f1c25fbcb6730d9605f846e2c5157f5824f425fbd61846d3c266988e57207db9' | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\tui-test-requirements.txt"
+          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r "$env:RUNNER_TEMP\tui-test-requirements.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build pinned PDCurses and prototype wheel
+        shell: pwsh
+        run: |
+          if ((git -C PDCurses rev-parse HEAD).Trim() -ne '5c62af03e9a05e3a3ae8c8354c1234b772dcf4b0') { throw 'Unexpected PDCurses revision' }
+          python verification/apply_trace_prototype.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location PDCurses/wincon
+          if ('${{ matrix.mode }}' -eq 'debug') {
+            nmake -f Makefile.vc WIDE=y UTF8=y DEBUG=y
+          } else {
+            nmake -f Makefile.vc WIDE=y UTF8=y
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          python setup.py clean --all build_ext bdist_wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wheel = Get-ChildItem dist/*win_amd64.whl
+          if (@($wheel).Count -ne 1) { throw 'Expected one Windows x64 wheel' }
+          python -m pip install --no-index --no-deps --force-reinstall $wheel.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify prototype trace behavior in isolated terminal
+        timeout-minutes: 3
+        run: python verification/check_trace_prototype.py ${{ matrix.mode }}
