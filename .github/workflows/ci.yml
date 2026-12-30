@@ -125,3 +125,73 @@ jobs:
       with:
         name: ${{ steps.build-wheel.outputs.filename }}
         path: dist/${{ steps.build-wheel.outputs.filename }}
+
+  build-arm64:
+    name: Build (Python ${{ matrix.python }}, arm64)
+    runs-on: windows-11-arm
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    strategy:
+      fail-fast: false
+      matrix:
+        # Native Windows ARM64 CPython distributions begin with Python 3.11.
+        python: ['3.11', '3.12', '3.13', '3.14']
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+        submodules: recursive
+
+    - name: Set up Python
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      with:
+        python-version: ${{ matrix.python }}
+        architecture: arm64
+
+    - name: Install Python dependencies
+      run: |
+        python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: setuptools wheel
+        if ($LASTEXITCODE -ne 0) { throw 'Build requirements failed' }
+
+    - name: Set up native Visual Studio Build Tools
+      uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      with:
+        arch: arm64
+
+    - name: Build wheel
+      id: build-wheel
+      run: |
+        python -c "import sysconfig; assert sysconfig.get_platform() == 'win-arm64'"
+        if ($LASTEXITCODE -ne 0) { throw 'Not native ARM64 Python' }
+        if ($env:VSCMD_ARG_TGT_ARCH -ne 'arm64') { throw 'Not ARM64 compiler' }
+        Push-Location PDCurses/wincon
+        nmake -f Makefile.vc WIDE=y UTF8=y
+        if ($LASTEXITCODE -ne 0) { throw 'PDCurses build failed' }
+        Pop-Location
+        python setup.py clean --all build_ext bdist_wheel
+        if ($LASTEXITCODE -ne 0) { throw 'Wheel build failed' }
+        $wheels = @(Get-ChildItem dist/*.whl)
+        $tag = python -c "import sys; print('cp%d%d' % sys.version_info[:2])"
+        if ($LASTEXITCODE -ne 0) { throw 'Unable to determine Python ABI tag' }
+        if ($wheels.Count -ne 1 -or $wheels[0].Name -notlike "*-$tag-$tag-win_arm64.whl") { throw 'Expected exactly one native ARM64 wheel' }
+        "filename=$($wheels[0].Name)" >> $env:GITHUB_OUTPUT
+
+    - name: Test wheel
+      run: |
+        python -m pip --isolated install --no-index --no-deps --force-reinstall "dist/${{ steps.build-wheel.outputs.filename }}"
+        if ($LASTEXITCODE -ne 0) { throw 'Wheel installation failed' }
+        python -I tests/check_arm64_wheel.py
+        if ($LASTEXITCODE -ne 0) { throw 'Wheel smoke test failed' }
+
+    - name: Upload build artifact
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: ${{ steps.build-wheel.outputs.filename }}
+        path: dist/${{ steps.build-wheel.outputs.filename }}
+        if-no-files-found: error
