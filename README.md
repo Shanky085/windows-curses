@@ -139,6 +139,20 @@ Compatibility note
 This building scheme above should be the safest one to use. In practice, many
 of the resulting wheels seem to be forwards- and backwards-compatible.
 
+### Terminfo support
+
+The Windows PDCurses backend does not use a terminfo database. Its
+`setupterm()` compatibility wrapper can return successfully without loading
+terminal capabilities. The `tigetstr()`, `tigetnum()` and `tigetflag()`
+functions return `None`, `-2` and `-1`, respectively; calling `tparm()`
+cannot expand terminfo capabilities on this backend and can raise
+`curses.error`.
+
+For portable curses applications, test whether a capability is available
+before using it. Prefer window methods and curses attributes for drawing
+and styling, `getmaxyx()` for screen dimensions, and `has_colors()` for
+color support instead of depending on a terminfo lookup.
+
 Making a new release
 --------------------
 
