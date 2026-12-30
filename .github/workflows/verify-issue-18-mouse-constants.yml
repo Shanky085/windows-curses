@@ -1,0 +1,36 @@
+name: Verify issue 18 mouse API on released wheels
+on:
+  push:
+    branches: [verify-issue-18-mouse-constants]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Shanky085/windows-curses'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.8', '3.9', '3.10', '3.14']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: x64
+      - name: Install official release and pinned terminal harness
+        shell: pwsh
+        run: |
+          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps windows-curses==2.4.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          'tui-test==0.1.2 --hash=sha256:f1c25fbcb6730d9605f846e2c5157f5824f425fbd61846d3c266988e57207db9' | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\tui-test-requirements.txt"
+          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r "$env:RUNNER_TEMP\tui-test-requirements.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify exported mouse constants
+        run: python verification/check_issue18.py --constants
+      - name: Verify synthetic wheel-event round trips
+        timeout-minutes: 3
+        run: python verification/check_issue18.py --terminal
