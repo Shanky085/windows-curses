@@ -1,0 +1,329 @@
+diff --git a/py310/_cursesmodule.c b/py310/_cursesmodule.c
+index 18d0089..7b68e20 100644
+--- a/py310/_cursesmodule.c
++++ b/py310/_cursesmodule.c
+@@ -3482,6 +3482,10 @@ _curses_set_escdelay_impl(PyObject *module, int ms)
+     return PyCursesCheckERR(set_escdelay(ms), "set_escdelay");
+ }
+ 
++#endif
++
++#if defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++
+ /*[clinic input]
+ _curses.get_tabsize
+ 
+diff --git a/py310/clinic/_cursesmodule.c.h b/py310/clinic/_cursesmodule.c.h
+index f5e3eba..ca8d45b 100644
+--- a/py310/clinic/_cursesmodule.c.h
++++ b/py310/clinic/_cursesmodule.c.h
+@@ -2795,7 +2795,7 @@ exit:
+ 
+ #endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
+ 
+-#if (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++#if (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102))
+ 
+ PyDoc_STRVAR(_curses_get_tabsize__doc__,
+ "get_tabsize($module, /)\n"
+@@ -2818,9 +2818,9 @@ _curses_get_tabsize(PyObject *module, PyObject *Py_UNUSED(ignored))
+     return _curses_get_tabsize_impl(module);
+ }
+ 
+-#endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
++#endif /* (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)) */
+ 
+-#if (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++#if (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102))
+ 
+ PyDoc_STRVAR(_curses_set_tabsize__doc__,
+ "set_tabsize($module, size, /)\n"
+@@ -2856,7 +2856,7 @@ exit:
+     return return_value;
+ }
+ 
+-#endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
++#endif /* (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)) */
+ 
+ PyDoc_STRVAR(_curses_intrflush__doc__,
+ "intrflush($module, flag, /)\n"
+diff --git a/py311/_cursesmodule.c b/py311/_cursesmodule.c
+index 18d0089..7b68e20 100644
+--- a/py311/_cursesmodule.c
++++ b/py311/_cursesmodule.c
+@@ -3482,6 +3482,10 @@ _curses_set_escdelay_impl(PyObject *module, int ms)
+     return PyCursesCheckERR(set_escdelay(ms), "set_escdelay");
+ }
+ 
++#endif
++
++#if defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++
+ /*[clinic input]
+ _curses.get_tabsize
+ 
+diff --git a/py311/clinic/_cursesmodule.c.h b/py311/clinic/_cursesmodule.c.h
+index f5e3eba..ca8d45b 100644
+--- a/py311/clinic/_cursesmodule.c.h
++++ b/py311/clinic/_cursesmodule.c.h
+@@ -2795,7 +2795,7 @@ exit:
+ 
+ #endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
+ 
+-#if (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++#if (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102))
+ 
+ PyDoc_STRVAR(_curses_get_tabsize__doc__,
+ "get_tabsize($module, /)\n"
+@@ -2818,9 +2818,9 @@ _curses_get_tabsize(PyObject *module, PyObject *Py_UNUSED(ignored))
+     return _curses_get_tabsize_impl(module);
+ }
+ 
+-#endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
++#endif /* (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)) */
+ 
+-#if (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++#if (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102))
+ 
+ PyDoc_STRVAR(_curses_set_tabsize__doc__,
+ "set_tabsize($module, size, /)\n"
+@@ -2856,7 +2856,7 @@ exit:
+     return return_value;
+ }
+ 
+-#endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
++#endif /* (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)) */
+ 
+ PyDoc_STRVAR(_curses_intrflush__doc__,
+ "intrflush($module, flag, /)\n"
+diff --git a/py312/_cursesmodule.c b/py312/_cursesmodule.c
+index 1c03f97..8fcfa77 100644
+--- a/py312/_cursesmodule.c
++++ b/py312/_cursesmodule.c
+@@ -3482,6 +3482,10 @@ _curses_set_escdelay_impl(PyObject *module, int ms)
+     return PyCursesCheckERR(set_escdelay(ms), "set_escdelay");
+ }
+ 
++#endif
++
++#if defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++
+ /*[clinic input]
+ _curses.get_tabsize
+ 
+diff --git a/py312/clinic/_cursesmodule.c.h b/py312/clinic/_cursesmodule.c.h
+index 2280162..8afac18 100644
+--- a/py312/clinic/_cursesmodule.c.h
++++ b/py312/clinic/_cursesmodule.c.h
+@@ -2820,7 +2820,7 @@ exit:
+ 
+ #endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
+ 
+-#if (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++#if (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102))
+ 
+ PyDoc_STRVAR(_curses_get_tabsize__doc__,
+ "get_tabsize($module, /)\n"
+@@ -2843,9 +2843,9 @@ _curses_get_tabsize(PyObject *module, PyObject *Py_UNUSED(ignored))
+     return _curses_get_tabsize_impl(module);
+ }
+ 
+-#endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
++#endif /* (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)) */
+ 
+-#if (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++#if (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102))
+ 
+ PyDoc_STRVAR(_curses_set_tabsize__doc__,
+ "set_tabsize($module, size, /)\n"
+@@ -2881,7 +2881,7 @@ exit:
+     return return_value;
+ }
+ 
+-#endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
++#endif /* (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)) */
+ 
+ PyDoc_STRVAR(_curses_intrflush__doc__,
+ "intrflush($module, flag, /)\n"
+diff --git a/py313/_cursesmodule.c b/py313/_cursesmodule.c
+index 645aa43..4f3a71b 100644
+--- a/py313/_cursesmodule.c
++++ b/py313/_cursesmodule.c
+@@ -3482,6 +3482,10 @@ _curses_set_escdelay_impl(PyObject *module, int ms)
+     return PyCursesCheckERR(set_escdelay(ms), "set_escdelay");
+ }
+ 
++#endif
++
++#if defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++
+ /*[clinic input]
+ _curses.get_tabsize
+ 
+diff --git a/py313/clinic/_cursesmodule.c.h b/py313/clinic/_cursesmodule.c.h
+index 6560495..d23e843 100644
+--- a/py313/clinic/_cursesmodule.c.h
++++ b/py313/clinic/_cursesmodule.c.h
+@@ -2858,7 +2858,7 @@ exit:
+ 
+ #endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
+ 
+-#if (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++#if (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102))
+ 
+ PyDoc_STRVAR(_curses_get_tabsize__doc__,
+ "get_tabsize($module, /)\n"
+@@ -2881,9 +2881,9 @@ _curses_get_tabsize(PyObject *module, PyObject *Py_UNUSED(ignored))
+     return _curses_get_tabsize_impl(module);
+ }
+ 
+-#endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
++#endif /* (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)) */
+ 
+-#if (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++#if (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102))
+ 
+ PyDoc_STRVAR(_curses_set_tabsize__doc__,
+ "set_tabsize($module, size, /)\n"
+@@ -2919,7 +2919,7 @@ exit:
+     return return_value;
+ }
+ 
+-#endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
++#endif /* (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)) */
+ 
+ PyDoc_STRVAR(_curses_intrflush__doc__,
+ "intrflush($module, flag, /)\n"
+diff --git a/py314/_cursesmodule.c b/py314/_cursesmodule.c
+index 2aabb7d..fc06dc0 100644
+--- a/py314/_cursesmodule.c
++++ b/py314/_cursesmodule.c
+@@ -3683,6 +3683,10 @@ _curses_set_escdelay_impl(PyObject *module, int ms)
+     return PyCursesCheckERR(module, set_escdelay(ms), "set_escdelay");
+ }
+ 
++#endif
++
++#if defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++
+ /*[clinic input]
+ _curses.get_tabsize
+ 
+diff --git a/py314/clinic/_cursesmodule.c.h b/py314/clinic/_cursesmodule.c.h
+index 0112813..375a123 100644
+--- a/py314/clinic/_cursesmodule.c.h
++++ b/py314/clinic/_cursesmodule.c.h
+@@ -2872,7 +2872,7 @@ exit:
+ 
+ #endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
+ 
+-#if (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++#if (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102))
+ 
+ PyDoc_STRVAR(_curses_get_tabsize__doc__,
+ "get_tabsize($module, /)\n"
+@@ -2895,9 +2895,9 @@ _curses_get_tabsize(PyObject *module, PyObject *Py_UNUSED(ignored))
+     return _curses_get_tabsize_impl(module);
+ }
+ 
+-#endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
++#endif /* (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)) */
+ 
+-#if (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++#if (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102))
+ 
+ PyDoc_STRVAR(_curses_set_tabsize__doc__,
+ "set_tabsize($module, size, /)\n"
+@@ -2933,7 +2933,7 @@ exit:
+     return return_value;
+ }
+ 
+-#endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
++#endif /* (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)) */
+ 
+ PyDoc_STRVAR(_curses_intrflush__doc__,
+ "intrflush($module, flag, /)\n"
+diff --git a/py39/_cursesmodule.c b/py39/_cursesmodule.c
+index 5d02923..25d465e 100644
+--- a/py39/_cursesmodule.c
++++ b/py39/_cursesmodule.c
+@@ -3333,6 +3333,10 @@ _curses_set_escdelay_impl(PyObject *module, int ms)
+     return PyCursesCheckERR(set_escdelay(ms), "set_escdelay");
+ }
+ 
++#endif
++
++#if defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++
+ /*[clinic input]
+ _curses.get_tabsize
+ 
+diff --git a/py39/clinic/_cursesmodule.c.h b/py39/clinic/_cursesmodule.c.h
+index 50d7f21..0e807a2 100644
+--- a/py39/clinic/_cursesmodule.c.h
++++ b/py39/clinic/_cursesmodule.c.h
+@@ -3110,7 +3110,7 @@ exit:
+ 
+ #endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
+ 
+-#if (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++#if (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102))
+ 
+ PyDoc_STRVAR(_curses_get_tabsize__doc__,
+ "get_tabsize($module, /)\n"
+@@ -3133,9 +3133,9 @@ _curses_get_tabsize(PyObject *module, PyObject *Py_UNUSED(ignored))
+     return _curses_get_tabsize_impl(module);
+ }
+ 
+-#endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
++#endif /* (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)) */
+ 
+-#if (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
++#if (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102))
+ 
+ PyDoc_STRVAR(_curses_set_tabsize__doc__,
+ "set_tabsize($module, size, /)\n"
+@@ -3176,7 +3176,7 @@ exit:
+     return return_value;
+ }
+ 
+-#endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
++#endif /* (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)) */
+ 
+ PyDoc_STRVAR(_curses_intrflush__doc__,
+ "intrflush($module, flag, /)\n"
+diff --git a/tests/check_tabsize.py b/tests/check_tabsize.py
+new file mode 100644
+index 0000000..1a240d4
+--- /dev/null
++++ b/tests/check_tabsize.py
+@@ -0,0 +1,29 @@
++"""Smoke test for the curses tab-size API, on a real terminal."""
++import curses
++
++
++def check(stdscr):
++    original = curses.get_tabsize()
++    try:
++        for size in (1, 4, 8, 12):
++            curses.set_tabsize(size)
++            assert curses.get_tabsize() == size
++        for invalid in (0, -1):
++            try:
++                curses.set_tabsize(invalid)
++            except ValueError:
++                pass
++            else:
++                raise AssertionError("invalid tab size accepted")
++            assert curses.get_tabsize() == 12
++        curses.set_tabsize(4)
++        stdscr.move(0, 0)
++        stdscr.addstr("a\tb")
++        assert stdscr.instr(0, 0, 5) == b"a   b"
++    finally:
++        curses.set_tabsize(original)
++
++
++if __name__ == "__main__":
++    curses.wrapper(check)
++    print("TABSIZE_TEST_PASS")

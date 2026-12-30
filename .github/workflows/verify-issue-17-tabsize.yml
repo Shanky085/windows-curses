@@ -1,0 +1,102 @@
+name: Verify issue 17 tab-size APIs
+on:
+  push:
+    branches: [verify-issue-17-tabsize]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Shanky085/windows-curses'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - name: Get verification files
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: verification
+      - name: Get exact upstream source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: zephyrproject-rtos/windows-curses
+          ref: d08ac00b1d16b4dac2f8db9c2b41da01f9130ada
+          submodules: recursive
+          persist-credentials: false
+          path: source
+      - name: Verify source pins
+        shell: pwsh
+        working-directory: source
+        run: |
+          if ((git rev-parse HEAD) -ne 'd08ac00b1d16b4dac2f8db9c2b41da01f9130ada') { throw 'Wrong source commit' }
+          if ((git -C PDCurses rev-parse HEAD) -ne '5c62af03e9a05e3a3ae8c8354c1234b772dcf4b0') { throw 'Wrong PDCurses commit' }
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.14.3'
+          architecture: x64
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+          sdk: '10.0.17763.0'
+          toolset: '14.44'
+      - name: Install build tools and baseline
+        shell: pwsh
+        run: |
+          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: setuptools wheel windows-curses==2.4.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import curses; assert not hasattr(curses, 'get_tabsize'); assert not hasattr(curses, 'set_tabsize'); print('BASELINE_MISSING_BOTH_APIS')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Apply and check proposed patch
+        shell: pwsh
+        working-directory: source
+        run: |
+          git apply --check ../verification/verification/issue17-tabsize.patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git apply ../verification/verification/issue17-tabsize.patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git diff --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile PDCurses
+        shell: cmd
+        working-directory: source/PDCurses/wincon
+        run: nmake -f Makefile.vc WIDE=y UTF8=y
+      - name: Build and install experimental wheel
+        shell: pwsh
+        working-directory: source
+        run: |
+          python setup.py clean --all build_ext bdist_wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wheels = @(Get-ChildItem dist -Filter '*.whl')
+          if ($wheels.Count -ne 1 -or $wheels[0].Name -notmatch 'cp314-cp314-win_amd64\.whl$') { throw 'Unexpected wheel' }
+          python -m pip --isolated install --no-index --no-deps --force-reinstall $wheels[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import curses, _curses, _curses_panel; assert hasattr(curses,'get_tabsize'); assert hasattr(curses,'set_tabsize'); assert not hasattr(curses,'set_escdelay'); print('PATCHED_EXPORTS_PASS')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install pinned real terminal test harness
+        shell: pwsh
+        run: |
+          'tui-test==0.1.2 --hash=sha256:f1c25fbcb6730d9605f846e2c5157f5824f425fbd61846d3c266988e57207db9' | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\tui-test-requirements.txt"
+          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r "$env:RUNNER_TEMP\tui-test-requirements.txt"
+      - name: Run regression in Windows pseudoconsole
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $probe = (Resolve-Path 'source/tests/check_tabsize.py').Path
+          $driver = Join-Path $env:RUNNER_TEMP 'tabsize_driver.py'
+          @'
+          import asyncio, sys
+          from tui_test import TuiTest
+
+          async def main():
+              async with TuiTest.ephemeral("tabsize-regression") as terminal:
+                  await terminal.run(sys.executable, "-I", sys.argv[1], cols=80, rows=24, wait_ready=False)
+                  await terminal.wait_exit(timeout=20000)
+                  state = await terminal.state()
+                  assert state.exited == 0 and state.exit_signal is None, state
+              print("WINDOWS_TABSIZE_REGRESSION_PASS")
+
+          asyncio.run(main())
+          '@ | Set-Content -Encoding utf8 $driver
+          python $driver $probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
