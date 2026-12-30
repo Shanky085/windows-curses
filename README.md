@@ -49,6 +49,22 @@ The patched `_cursesmodule.c` is linked against PDCurses to produce a wheel
 that provides the `_curses` module on Windows and allows the standard `curses`
 module to run.
 
+Editor warnings and type checking
+---------------------------------
+
+The `curses` module uses the native `_curses` extension. If your editor reports
+missing members even though your program runs, select the Python interpreter
+in which `windows-curses` is installed and use a type checker with current
+[typeshed](https://github.com/python/typeshed) standard-library stubs (for
+example, [Pyright](https://github.com/microsoft/pyright)). You do not need to
+build your own wheel to obtain type information for common curses APIs.
+
+Static type information is not a guarantee of runtime availability. Some APIs
+depend on the underlying curses implementation. For optional functionality,
+check for the attribute at runtime before calling it. For example, version
+2.4.2 does not expose `get_tabsize()` or `get_escdelay()` on Windows even
+though a type checker may recognize these names.
+
 Unicode support
 ---------------
 
