@@ -25,7 +25,7 @@ jobs:
         run: |
           python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps windows-curses==2.4.2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm install --prefix "$env:RUNNER_TEMP\typecheck" --registry=https://registry.npmjs.org --ignore-scripts --omit=optional --no-audit --no-fund --no-save pyright@1.1.415
+          npm install --prefix "$env:RUNNER_TEMP\typecheck" --registry=https://registry.npmjs.org --ignore-scripts --omit=optional --no-audit --no-fund --no-save pyright@1.1.407
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node "$env:RUNNER_TEMP\typecheck\node_modules\pyright\index.js" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
