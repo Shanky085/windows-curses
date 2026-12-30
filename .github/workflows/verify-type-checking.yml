@@ -1,0 +1,36 @@
+name: Verify issue 12 type checking
+on:
+  push:
+    branches: [verify-issue-12-type-checking]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.8', '3.12', '3.14']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: x64
+      - name: Install released Windows wheel and pinned checker
+        shell: pwsh
+        run: |
+          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps windows-curses==2.4.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm install --prefix "$env:RUNNER_TEMP\typecheck" --registry=https://registry.npmjs.org --ignore-scripts --omit=optional --no-audit --no-fund --no-save pyright@1.1.415
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node "$env:RUNNER_TEMP\typecheck\node_modules\pyright\index.js" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare common APIs and checker controls
+        shell: pwsh
+        run: |
+          python verification/check_issue12.py "$env:RUNNER_TEMP\typecheck\node_modules\pyright\index.js"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
