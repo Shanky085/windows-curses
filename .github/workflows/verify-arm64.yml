@@ -16,6 +16,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 3
           submodules: recursive
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -27,7 +28,9 @@ jobs:
       - name: Check source and architecture
         shell: pwsh
         run: |
-          if ((git rev-parse HEAD^) -ne 'd08ac00b1d16b4dac2f8db9c2b41da01f9130ada') { throw 'Wrong source base' }
+          if ((git rev-parse 'HEAD~2') -ne 'd08ac00b1d16b4dac2f8db9c2b41da01f9130ada') { throw 'Wrong source base' }
+          $changed = @(git diff --name-only d08ac00b1d16b4dac2f8db9c2b41da01f9130ada HEAD)
+          if ($changed.Count -ne 2 -or ($changed | Where-Object { $_ -notin @('.github/workflows/verify-arm64.yml','tests/check_arm64_wheel.py') })) { throw 'Unexpected source differences' }
           if ((git -C PDCurses rev-parse HEAD) -ne '5c62af03e9a05e3a3ae8c8354c1234b772dcf4b0') { throw 'Wrong PDCurses revision' }
           python -c "import platform, sysconfig; print(platform.machine(), sysconfig.get_platform()); assert sysconfig.get_platform() == 'win-arm64'"
           if ($LASTEXITCODE -ne 0) { throw 'Not native ARM64 Python' }
