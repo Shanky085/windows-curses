@@ -1,0 +1,112 @@
+name: Verify existing ARM64 PR 86
+on:
+  push:
+    branches: [verify-pr-86-arm64-exact-build]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build (Python ${{ matrix.target.python }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.target.builder }}
+    timeout-minutes: 20
+
+    defaults:
+      run:
+        shell: bash
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        # ARM64 builds run natively on the windows-11-arm runner. Official
+        # Python ARM64 releases are only available for 3.11 and later. The
+        # 10.0.17763.0 SDK is not installed on the ARM64 runner image, so use
+        # the oldest one available there.
+        - target:
+            python: '3.11'
+            builder: windows-11-arm
+            toolset: '14.44' # Visual Studio 2022
+            winsdk: '10.0.19041.0' # Windows 10 2004
+          arch: arm64
+        - target:
+            python: '3.12'
+            builder: windows-11-arm
+            toolset: '14.44' # Visual Studio 2022
+            winsdk: '10.0.19041.0' # Windows 10 2004
+          arch: arm64
+        - target:
+            python: '3.13'
+            builder: windows-11-arm
+            toolset: '14.44' # Visual Studio 2022
+            winsdk: '10.0.19041.0' # Windows 10 2004
+          arch: arm64
+        - target:
+            python: '3.14'
+            builder: windows-11-arm
+            toolset: '14.44' # Visual Studio 2022
+            winsdk: '10.0.19041.0' # Windows 10 2004
+          arch: arm64
+
+    steps:
+    - name: Set up Python
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      with:
+        python-version: ${{ matrix.target.python }}
+        architecture: ${{ matrix.arch }}
+
+    - name: Check Python version
+      run: |
+        set -x
+        python --version
+        pip --version
+        python -c "import platform; print(platform.architecture())"
+
+    - name: Install Python dependencies
+      run: |
+        pip install --user setuptools wheel
+
+    - name: Set up Visual Studio Build Tools
+      uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      with:
+        arch: ${{ matrix.arch }}
+        sdk: ${{ matrix.target.winsdk }}
+        toolset: ${{ matrix.target.toolset }}
+
+    - name: Checkout
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        submodules: recursive
+        fetch-depth: 2
+        persist-credentials: false
+
+    - name: Verify exact PR source and launcher selection
+      run: |
+        test "$(git rev-parse HEAD^)" = e43cacc18145bf3631eacbbf4975c471fc498543
+        test "$(git -C PDCurses rev-parse HEAD)" = 5c62af03e9a05e3a3ae8c8354c1234b772dcf4b0
+        git diff --name-only HEAD^ HEAD
+        python -c "import sys,sysconfig; print('SELECTED_PYTHON',sys.executable,sysconfig.get_platform())"
+        py -${{ matrix.target.python }} -c "import sys,sysconfig; print('BATCH_LAUNCHER_PYTHON',sys.executable,sysconfig.get_platform())"
+        echo "PR86_WINDOWS_SDK=$WindowsSDKVersion"
+    - name: Build wheel
+      id: build-wheel
+      run: |
+        ./build-wheels.bat ${{ matrix.target.python }}${{ matrix.arch == 'x86' && '-32' || '' }}
+        ls -l dist
+        files=(dist/*.whl)
+        filename=$(basename ${files[0]})
+        echo "filename=${filename}" >> $GITHUB_OUTPUT
+
+    - name: Assert native wheel tag
+      run: |
+        python -c "import pathlib; wheels=list(pathlib.Path('dist').glob('*.whl')); assert len(wheels)==1 and wheels[0].name.endswith('-win_arm64.whl'), wheels; print('PR86_WHEEL_TAG_PASS',wheels[0].name)"
+    - name: Test wheel
+      run: |
+        pip install --user dist/${{ steps.build-wheel.outputs.filename }}
+
+    - name: Verify native imports
+      run: python tests/check_arm64_wheel.py
+    - name: Upload build artifact
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: ${{ steps.build-wheel.outputs.filename }}
+        path: dist/${{ steps.build-wheel.outputs.filename }}
