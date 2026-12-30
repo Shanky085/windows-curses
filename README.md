@@ -139,6 +139,18 @@ Compatibility note
 This building scheme above should be the safest one to use. In practice, many
 of the resulting wheels seem to be forwards- and backwards-compatible.
 
+### Color palettes and pairs
+
+With the Windows console backend, extended colors may be available without
+having an initial RGB definition. `color_content()` can raise `curses.error`
+for an uninitialized extended color, even when its index is below `COLORS`.
+When `can_change_color()` is true, use `init_color()` to assign an RGB value
+to a valid extended color before querying it.
+
+Use `pair_number(color_pair(n))` to recover a color-pair number. On current
+wheels this requires no Windows-specific bit shifting; pass the recovered
+number directly to `pair_content()` after initializing the pair.
+
 Making a new release
 --------------------
 
