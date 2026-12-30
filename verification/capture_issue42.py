@@ -4,10 +4,10 @@ import base64
 import hashlib
 from pathlib import Path
 import sys
-from tui_test import TuiTest
+from tui_test import TuiTest, RenderStyle, WindowStyle
 
 async def main():
-    async with TuiTest.ephemeral("issue42-demo") as terminal:
+    async with TuiTest.ephemeral("issue42-demo", style=RenderStyle(window=WindowStyle(title_bar=False))) as terminal:
         demo = Path(__file__).resolve().with_name("demo_issue42.py")
         await terminal.run(sys.executable, "-I", str(demo), cols=60, rows=15, wait_ready=False)
         await terminal.get_by_text("Selected: Files").expect(timeout=10000)
