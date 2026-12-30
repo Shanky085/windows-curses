@@ -2872,7 +2872,7 @@ exit:
 
 #endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
 
-#if (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
+#if (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102))
 
 PyDoc_STRVAR(_curses_get_tabsize__doc__,
 "get_tabsize($module, /)\n"
@@ -2895,9 +2895,9 @@ _curses_get_tabsize(PyObject *module, PyObject *Py_UNUSED(ignored))
     return _curses_get_tabsize_impl(module);
 }
 
-#endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
+#endif /* (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)) */
 
-#if (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
+#if (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102))
 
 PyDoc_STRVAR(_curses_set_tabsize__doc__,
 "set_tabsize($module, size, /)\n"
@@ -2933,7 +2933,7 @@ exit:
     return return_value;
 }
 
-#endif /* (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102) */
+#endif /* (defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)) */
 
 PyDoc_STRVAR(_curses_intrflush__doc__,
 "intrflush($module, flag, /)\n"

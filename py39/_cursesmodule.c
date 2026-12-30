@@ -3333,6 +3333,10 @@ _curses_set_escdelay_impl(PyObject *module, int ms)
     return PyCursesCheckERR(set_escdelay(ms), "set_escdelay");
 }
 
+#endif
+
+#if defined(PDCURSES) || (defined(NCURSES_EXT_FUNCS) && NCURSES_EXT_FUNCS >= 20081102)
+
 /*[clinic input]
 _curses.get_tabsize
 
