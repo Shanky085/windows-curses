@@ -32,3 +32,6 @@ jobs:
       - name: Observe ordinary terminal key events
         timeout-minutes: 3
         run: python verification/check_issue9.py
+      - name: Observe distinct native console records in the isolated test terminal
+        timeout-minutes: 3
+        run: python verification/check_issue9_native.py
