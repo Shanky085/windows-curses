@@ -56,6 +56,12 @@ The wheels are built with wide character support and force the encoding to
 UTF-8. Remove `UTF8=y` from the `nmake` line in `build-wheels.bat` to use the
 default system encoding instead.
 
+Wide-character input and output support does not imply double-width character
+layout. The current PDCurses backend counts full-width characters (such as
+Hangul, CJK ideographs, and full-width Latin characters) as one terminal cell
+rather than two. This can cause incorrect cursor positioning and overlapping
+text. See [issue #3](https://github.com/zephyrproject-rtos/windows-curses/issues/3).
+
 Build instructions
 ------------------
 
