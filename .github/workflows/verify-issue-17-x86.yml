@@ -1,0 +1,78 @@
+name: Verify tab-size fix on x86
+on:
+  push:
+    branches: [verify-issue-17-x86]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Shanky085/windows-curses'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.9', '3.14']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          submodules: recursive
+          fetch-depth: 2
+      - name: Check reviewed source ancestry
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD^) -ne '02a4f67abcbfb69a3a110bc38579270752d37769') { throw 'Unexpected review parent' }
+          git diff --stat HEAD^ HEAD
+          git submodule status
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        id: controller
+        with:
+          python-version: '3.14'
+          architecture: x64
+      - name: Install pinned terminal controller
+        shell: pwsh
+        run: |
+          'tui-test==0.1.2 --hash=sha256:f1c25fbcb6730d9605f846e2c5157f5824f425fbd61846d3c266988e57207db9' | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\tui-test-requirements.txt"
+          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r "$env:RUNNER_TEMP\tui-test-requirements.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CONTROLLER=$((Get-Command python).Source)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        id: target
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: x86
+      - name: Verify x86 target and test release baseline
+        shell: pwsh
+        run: |
+          "TARGET=$((Get-Command python).Source)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          python -c "import struct; assert struct.calcsize('P')==4"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps windows-curses==2.4.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:CONTROLLER verification/check_x86_tabsize.py (Get-Command python).Source baseline
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x86
+          toolset: '14.44'
+      - name: Build exact reviewed x86 wheel
+        shell: cmd
+        run: |
+          "%TARGET%" -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: setuptools wheel || exit /b 1
+          pushd PDCurses\wincon
+          nmake -f Makefile.vc clean || exit /b 1
+          nmake -f Makefile.vc WIDE=y UTF8=y || exit /b 1
+          popd
+          "%TARGET%" setup.py clean --all build_ext bdist_wheel || exit /b 1
+      - name: Verify wheel and actual x86 terminal
+        shell: pwsh
+        run: |
+          $wheel = @(Get-ChildItem dist\*.whl)
+          if ($wheel.Count -ne 1 -or $wheel[0].Name -notlike '*-win32.whl') { throw 'Expected exactly one native win32 wheel' }
+          & $env:TARGET -m pip install --no-index --no-deps --force-reinstall $wheel[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:TARGET -c "import struct, curses, curses.panel; assert struct.calcsize('P')==4; print('NATIVE_X86_IMPORT_PASS')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:CONTROLLER verification/check_x86_tabsize.py $env:TARGET patched
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
